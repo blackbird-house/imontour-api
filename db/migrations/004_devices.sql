@@ -21,3 +21,15 @@ create index devices_user_idx on {{schema}}.devices (user_id, last_active_at des
 
 -- 003 only covered the tables that existed then; see its comment for why.
 alter table {{schema}}.devices enable row level security;
+
+-- Same belt and braces as 003, for this table: Supabase's default privileges grant it to the API roles.
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on {{schema}}.devices from anon;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    revoke all on {{schema}}.devices from authenticated;
+  end if;
+end
+$$;

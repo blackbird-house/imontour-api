@@ -82,7 +82,7 @@ describe('runMigrations concurrency', () => {
   })
 })
 
-describe('003_enable_rls.sql grants', () => {
+describe('003_enable_rls.sql and 004_devices.sql grants', () => {
   let ctx: Awaited<ReturnType<typeof createTestSchema>>
   const created: string[] = []
 
@@ -120,7 +120,7 @@ describe('003_enable_rls.sql grants', () => {
     await runMigrations(ctx.db, ctx.schema, { authIssuer: ISSUER })
 
     for (const role of ['anon', 'authenticated']) {
-      for (const table of ['trips', 'users', 'identities', 'schema_migrations']) {
+      for (const table of ['trips', 'users', 'identities', 'schema_migrations', 'devices']) {
         const [{ ok }] = await ctx.db<{ ok: boolean }[]>`
           select has_table_privilege(${role}, ${`"${ctx.schema}".${table}`}, 'select, insert, update, delete') as ok`
         expect(ok, `${role} on ${table}`).toBe(false)
