@@ -12,6 +12,8 @@ export type AuthConfig = {
 export type IdentityAdminConfig = { url: string; serviceKey: string }
 /** Credentials for revoking the Sign in with Apple grant when an account is deleted. */
 export type AppleRevokeConfig = { teamId: string; keyId: string; privateKey: string; clientId: string }
+/** Credentials and topic for sending push notifications over APNs (token-based auth with a .p8 key). */
+export type ApnsEnvConfig = { teamId: string; keyId: string; privateKey: string; topic: string }
 export type Config = {
   appEnv: AppEnv
   port: number
@@ -22,6 +24,8 @@ export type Config = {
   /** Enables the operator-only /v1/admin routes. Absent: those routes do not exist. */
   adminApiKey?: string
   appleRevoke?: AppleRevokeConfig
+  /** Absent: push is off. Devices can still register; the test-push route answers 503. */
+  apns?: ApnsEnvConfig
   configFile: string
 }
 
@@ -53,6 +57,10 @@ const schema = z.object({
   APPLE_KEY_ID: optional,
   APPLE_PRIVATE_KEY: optional,
   APPLE_CLIENT_ID: optional,
+  APNS_TEAM_ID: optional,
+  APNS_KEY_ID: optional,
+  APNS_PRIVATE_KEY: optional,
+  APNS_TOPIC: optional,
   ADMIN_API_KEY: z.string().trim().min(32, 'must be at least 32 characters (e.g. `openssl rand -hex 32`)').optional(),
   CONFIG_FILE: z.string().trim().min(1).default('config/remote-config.json'),
 })
@@ -117,6 +125,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     throw new ConfigError('APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY and APPLE_CLIENT_ID must be set together')
   }
 
+  const apns = [e.APNS_TEAM_ID, e.APNS_KEY_ID, e.APNS_PRIVATE_KEY, e.APNS_TOPIC]
+  if (apns.some(Boolean) && !apns.every(Boolean)) {
+    throw new ConfigError('APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY and APNS_TOPIC must be set together')
+  }
+
   if (e.APP_ENV !== 'local' && isLocalHost(hostOf(e.DATABASE_URL))) {
     throw new ConfigError(`DATABASE_URL must not point at a local host when APP_ENV=${e.APP_ENV}`)
   }
@@ -143,6 +156,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       keyId: e.APPLE_KEY_ID,
       privateKey: e.APPLE_PRIVATE_KEY,
       clientId: e.APPLE_CLIENT_ID,
+    }
+  }
+  if (e.APNS_TEAM_ID && e.APNS_KEY_ID && e.APNS_PRIVATE_KEY && e.APNS_TOPIC) {
+    config.apns = {
+      teamId: e.APNS_TEAM_ID,
+      keyId: e.APNS_KEY_ID,
+      privateKey: e.APNS_PRIVATE_KEY,
+      topic: e.APNS_TOPIC,
     }
   }
   if (e.ADMIN_API_KEY) config.adminApiKey = e.ADMIN_API_KEY

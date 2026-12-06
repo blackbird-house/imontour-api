@@ -7,14 +7,17 @@ import type { AppleTokenRevoker } from './auth/appleRevoke.js'
 import type { IdentityProviderAdmin } from './auth/providerAdmin.js'
 import type { ResolveUser } from './auth/resolver.js'
 import type { VerifyToken } from './auth/verifier.js'
+import type { PushDeps } from './push/types.js'
 import { errorHandler, notFound, payloadTooLarge } from './errors.js'
 import { validationHook } from './http/validation.js'
+import type { DeviceRepo } from './repo/devices.js'
 import type { ExportRepo } from './repo/export.js'
 import type { TripRepo } from './repo/trips.js'
 import type { UserRepo } from './repo/users.js'
 import { configRoute, type RemoteConfigSource } from './routes/config.js'
 import { adminRoutes } from './routes/admin.js'
 import { healthRoute, type PingDatabase } from './routes/health.js'
+import { registerDeviceRoutes } from './routes/devices.js'
 import { registerMeRoutes } from './routes/me.js'
 import { registerTripRoutes } from './routes/trips.js'
 
@@ -28,6 +31,8 @@ export type Deps = {
   remoteConfig: RemoteConfigSource
   pingDatabase: PingDatabase
   exporter: ExportRepo
+  devices: DeviceRepo
+  push: PushDeps
   /** Mounts the operator-only /v1/admin routes when set. */
   adminApiKey?: string
 }
@@ -56,9 +61,9 @@ export function createApp(deps: Deps, opts: { requestLog?: boolean } = {}): Open
   // Authenticate before reading any body, so anonymous callers always get 401.
   const auth = bearerAuth(deps.verify, deps.resolveUser)
   app.use('/v1/trips/*', auth)
-  app.use('/v1/me', auth)
+  app.use('/v1/me/*', auth)
   // Only routes that accept a body are limited, so GET/DELETE never answer 413.
-  // '/v1/trips/*' also matches '/v1/trips' itself (bodylimit.test.ts proves POST gets 413).
+  // '/v1/trips/*' and '/v1/me/*' also match '/v1/trips' and '/v1/me' themselves (bodylimit.test.ts proves POST gets 413).
   const limitBody = bodyLimit({
     maxSize: MAX_BODY_BYTES,
     onError: () => {
@@ -66,7 +71,7 @@ export function createApp(deps: Deps, opts: { requestLog?: boolean } = {}): Open
     },
   })
   app.on(['POST', 'PUT', 'PATCH'], '/v1/trips/*', limitBody)
-  app.on(['POST', 'PUT', 'PATCH'], '/v1/me', limitBody)
+  app.on(['POST', 'PUT', 'PATCH'], '/v1/me/*', limitBody)
 
   // Public: bearerAuth above only covers /v1/trips/* and /v1/me.
   app.route('/v1', configRoute(deps.remoteConfig))
@@ -74,6 +79,7 @@ export function createApp(deps: Deps, opts: { requestLog?: boolean } = {}): Open
   if (deps.adminApiKey) app.route('/v1/admin', adminRoutes(deps.exporter, deps.adminApiKey))
   registerTripRoutes(app, deps.repo)
   registerMeRoutes(app, deps.users, deps.identityAdmin, deps.appleRevoker)
+  registerDeviceRoutes(app, deps.devices, deps.push)
 
   return app
 }

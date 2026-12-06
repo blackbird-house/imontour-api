@@ -1,0 +1,207 @@
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { MAX_BODY_BYTES } from '../../src/app.js'
+import { createTestApp, TEST_PUSH_TOPIC } from '../helpers/app.js'
+
+type TestApp = Awaited<ReturnType<typeof createTestApp>>
+type Json = Record<string, unknown>
+
+let t: TestApp
+
+beforeAll(async () => {
+  t = await createTestApp()
+})
+
+afterAll(async () => {
+  await t.stop()
+})
+
+const body = async (res: Response) => (await res.json()) as Json
+
+async function expectError(res: Response, status: number, code: string): Promise<{ code: string; message: string }> {
+  expect(res.status).toBe(status)
+  const b = await body(res)
+  expect(b.error).toMatchObject({ code })
+  return b.error as { code: string; message: string }
+}
+
+const validBody = (over: Json = {}): Json => ({
+  apnsToken: 'a1b2c3d4',
+  apnsEnvironment: 'development',
+  platform: 'ios',
+  appVersion: '0.7.0',
+  locale: 'en-GB',
+  timeZone: 'Europe/London',
+  lastActiveAt: '2026-12-01T09:30:00Z',
+  preferences: {
+    tripReminders: true,
+    tripStartLeadDays: 3,
+    announcements: false,
+    localReminderTripId: null,
+    localRemindersSyncedAt: null,
+  },
+  ...over,
+})
+
+const put = (installId: string, subject: string, json: unknown) =>
+  t.request(`/v1/me/devices/${installId}`, { method: 'PUT', as: subject, json })
+const del = (installId: string, subject: string) =>
+  t.request(`/v1/me/devices/${installId}`, { method: 'DELETE', as: subject })
+const rowCount = async (installId: string) =>
+  (
+    await t.db<
+      { n: number }[]
+    >`select count(*)::int as n from ${t.db(t.schema)}.devices where install_id = ${installId}`
+  )[0]!.n
+
+describe('PUT /v1/me/devices/{installId}', () => {
+  it('creates the device and returns 200 with the record plus createdAt and updatedAt', async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    const res = await put(installId, subject, validBody())
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/json')
+    expect(await body(res)).toEqual({
+      ...validBody(),
+      lastActiveAt: '2026-12-01T09:30:00.000Z',
+      createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
+      updatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
+    })
+    // The topic of this deployment is stored with the record.
+    const userId = await t.userIdFor(subject)
+    expect(await t.deps.devices.getPushTarget(userId, installId)).toEqual({
+      token: 'a1b2c3d4',
+      environment: 'development',
+      topic: TEST_PUSH_TOPIC,
+    })
+  })
+
+  it('is idempotent and updates fields on the same installId', async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    const first = await body(await put(installId, subject, validBody()))
+    const again = await body(await put(installId, subject, validBody()))
+    expect(again).toEqual({ ...first, updatedAt: expect.any(String) })
+    const changed = await put(installId, subject, validBody({ apnsToken: 'ff00', appVersion: '0.8.0' }))
+    expect(changed.status).toBe(200)
+    expect(await body(changed)).toMatchObject({ apnsToken: 'ff00', appVersion: '0.8.0', createdAt: first.createdAt })
+    expect(await rowCount(installId)).toBe(1)
+  })
+
+  it("moves the device to another user, and the previous owner's DELETE leaves it in place", async () => {
+    const first = randomUUID()
+    const second = randomUUID()
+    const installId = randomUUID()
+    expect((await put(installId, first, validBody())).status).toBe(200)
+    expect((await put(installId, second, validBody({ apnsToken: 'beef' }))).status).toBe(200)
+    expect(await t.deps.devices.getPushTarget(await t.userIdFor(first), installId)).toBeNull()
+
+    expect((await del(installId, first)).status).toBe(204)
+    expect(await rowCount(installId)).toBe(1)
+    expect(await t.deps.devices.getPushTarget(await t.userIdFor(second), installId)).toMatchObject({ token: 'beef' })
+  })
+
+  it('keeps unknown preference keys', async () => {
+    const preferences = { tripReminders: false, someFutureSetting: 'x', another: 7, nothing: null }
+    const res = await put(randomUUID(), randomUUID(), validBody({ preferences }))
+    expect(res.status).toBe(200)
+    expect((await body(res)).preferences).toEqual(preferences)
+  })
+
+  it('accepts a lead time of 0 (off) and a 200 character token', async () => {
+    const res = await put(
+      randomUUID(),
+      randomUUID(),
+      validBody({ apnsToken: 'ab'.repeat(100), preferences: { tripStartLeadDays: 0 } }),
+    )
+    expect(res.status).toBe(200)
+  })
+
+  it.each([
+    ['a non-hex apnsToken', { apnsToken: 'abcg' }, 'apnsToken'],
+    ['a 201 character apnsToken', { apnsToken: 'a'.repeat(201) }, 'apnsToken'],
+    ['an empty apnsToken', { apnsToken: '' }, 'apnsToken'],
+    ['an unknown apnsEnvironment', { apnsEnvironment: 'sandbox' }, 'apnsEnvironment'],
+    ['an unknown platform', { platform: 'android' }, 'platform'],
+    ['a non-string appVersion', { appVersion: 7 }, 'appVersion'],
+    ['a malformed locale', { locale: 'not a locale' }, 'locale'],
+    ['an unknown time zone', { timeZone: 'Mars/Base' }, 'timeZone'],
+    ['a non-ISO lastActiveAt', { lastActiveAt: 'yesterday' }, 'lastActiveAt'],
+    ['a lead time of 2', { preferences: { tripStartLeadDays: 2 } }, 'preferences.tripStartLeadDays'],
+    ['a string lead time', { preferences: { tripStartLeadDays: '3' } }, 'preferences.tripStartLeadDays'],
+    ['a nested object in preferences', { preferences: { nested: {} } }, 'preferences.nested'],
+    ['a float in preferences', { preferences: { ratio: 1.5 } }, 'preferences.ratio'],
+    ['preferences that is not an object', { preferences: [] }, 'preferences'],
+  ])('rejects %s with 422 naming the field', async (_label, over, path) => {
+    const error = await expectError(await put(randomUUID(), randomUUID(), validBody(over)), 422, 'unprocessable')
+    expect(error.message.startsWith(`${path}:`)).toBe(true)
+  })
+
+  it('rejects a missing field with 422', async () => {
+    const rest = validBody()
+    delete rest.timeZone
+    const error = await expectError(await put(randomUUID(), randomUUID(), rest), 422, 'unprocessable')
+    expect(error.message.startsWith('timeZone:')).toBe(true)
+  })
+
+  it('treats a non-UUID installId like any missing resource: 404', async () => {
+    await expectError(await put('not-a-uuid', randomUUID(), validBody()), 404, 'not_found')
+    await expectError(await del('not-a-uuid', randomUUID()), 404, 'not_found')
+  })
+
+  it('is 400 for malformed JSON, 415 for another content type, 413 above 1 MB, 401 without a token', async () => {
+    const token = await t.tokenFor(randomUUID())
+    const path = `/v1/me/devices/${randomUUID()}`
+    const send = (headers: Record<string, string>, bodyText: string) =>
+      t.app.request(path, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, ...headers }, body: bodyText })
+    await expectError(await send({ 'Content-Type': 'application/json' }, '{'), 400, 'bad_request')
+    await expectError(await send({ 'Content-Type': 'text/plain' }, '{}'), 415, 'unsupported_media_type')
+    await expectError(
+      await send({ 'Content-Type': 'application/json' }, JSON.stringify({ appVersion: 'x'.repeat(MAX_BODY_BYTES) })),
+      413,
+      'payload_too_large',
+    )
+    await expectError(await t.request(path, { method: 'PUT', json: validBody() }), 401, 'unauthorized')
+  })
+})
+
+describe('DELETE /v1/me/devices/{installId}', () => {
+  it('answers 204 for an existing, a missing and a repeated delete, and removes the record', async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    await put(installId, subject, validBody())
+    const first = await del(installId, subject)
+    expect(first.status).toBe(204)
+    expect(await first.text()).toBe('')
+    expect(await rowCount(installId)).toBe(0)
+    expect((await del(installId, subject)).status).toBe(204)
+    expect((await del(randomUUID(), subject)).status).toBe(204)
+  })
+
+  it("answers 204 for someone else's device without removing it", async () => {
+    const owner = randomUUID()
+    const installId = randomUUID()
+    await put(installId, owner, validBody())
+    expect((await del(installId, randomUUID())).status).toBe(204)
+    expect(await rowCount(installId)).toBe(1)
+  })
+
+  it('is 401 without a token', async () => {
+    await expectError(await t.request(`/v1/me/devices/${randomUUID()}`, { method: 'DELETE' }), 401, 'unauthorized')
+  })
+})
+
+describe('DELETE /v1/me', () => {
+  it("removes the account's devices and leaves other users' alone", async () => {
+    const subject = randomUUID()
+    const bystander = randomUUID()
+    const mine = [randomUUID(), randomUUID()]
+    const theirs = randomUUID()
+    for (const id of mine) await put(id, subject, validBody())
+    await put(theirs, bystander, validBody())
+
+    expect((await t.request('/v1/me', { method: 'DELETE', as: subject })).status).toBe(204)
+    for (const id of mine) expect(await rowCount(id)).toBe(0)
+    expect(await rowCount(theirs)).toBe(1)
+  })
+})
