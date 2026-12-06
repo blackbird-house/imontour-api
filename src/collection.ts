@@ -26,6 +26,9 @@ export const METHODS = ['get', 'put', 'post', 'patch', 'delete'] as const
 const TOKYO_ID = '3f1c2b8e-6a47-4d0e-9f5b-1c2d3e4f5a61'
 const LISBON_ID = '7a9d4c10-2b3e-4f65-8a71-9b0c1d2e3f42'
 
+/** A fixed sample install id for the device requests (the real one is made by the app, once per install). */
+const SAMPLE_INSTALL_ID = '5d3f0a7e-2c41-4b8a-9e66-0a1b2c3d4e5f'
+
 const tokyo = {
   id: TOKYO_ID,
   rawInput: 'tokyo 5 days',
@@ -91,6 +94,26 @@ export const EXAMPLES: Record<string, Example> = {
   deleteTrip: {},
   getMe: {},
   updateMe: { body: { displayName: 'Test User', locale: 'en-GB' } },
+  putDevice: {
+    body: {
+      apnsToken: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      apnsEnvironment: 'development',
+      platform: 'ios',
+      appVersion: '0.7.0',
+      locale: 'en-GB',
+      timeZone: 'Europe/London',
+      lastActiveAt: '2026-12-01T09:30:00Z',
+      preferences: {
+        tripReminders: true,
+        tripStartLeadDays: 3,
+        announcements: false,
+        localReminderTripId: null,
+        localRemindersSyncedAt: null,
+      },
+    },
+  },
+  deleteDevice: {},
+  testDevicePush: {},
   deleteMe: {
     headers: [
       {
@@ -110,5 +133,8 @@ export function toRequestPath(openApiPath: string): string[] {
   return openApiPath
     .split('/')
     .filter(Boolean)
-    .map((segment) => (segment === '{id}' ? '{{tripId}}' : segment))
+    .map((segment) => {
+      if (segment === '{id}') return '{{tripId}}'
+      return segment === '{installId}' ? SAMPLE_INSTALL_ID : segment
+    })
 }

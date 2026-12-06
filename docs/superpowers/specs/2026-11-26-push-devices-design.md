@@ -1,6 +1,6 @@
 # Push notifications, stage 1: devices, endpoints, APNs sender, test push
 
-Date: 2026-11-26. Status: awaiting approval.
+Date: 2026-11-26. Status: approved 2026-11-26; implemented on `feat/push-devices` (see the plan in `docs/superpowers/plans/2026-11-26-push-devices.md`).
 
 Source: the iOS request in `imontour/docs/api/push-requirements.md` (spec `docs/features/push-notifications.md`, ADR-0025: the API sends over APNs directly, no Firebase).
 
