@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { MAX_BODY_BYTES } from '../../src/app.js'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createApp, MAX_BODY_BYTES } from '../../src/app.js'
+import type { PushDeps } from '../../src/push/types.js'
 import { createTestApp, TEST_PUSH_TOPIC } from '../helpers/app.js'
 
 type TestApp = Awaited<ReturnType<typeof createTestApp>>
@@ -203,5 +204,99 @@ describe('DELETE /v1/me', () => {
     expect((await t.request('/v1/me', { method: 'DELETE', as: subject })).status).toBe(204)
     for (const id of mine) expect(await rowCount(id)).toBe(0)
     expect(await rowCount(theirs)).toBe(1)
+  })
+})
+
+describe('POST /v1/me/devices/{installId}/test', () => {
+  beforeEach(() => {
+    t.sent.length = 0
+    t.pushState.result = { kind: 'delivered' }
+  })
+
+  const testPush = (installId: string, subject: string) =>
+    t.request(`/v1/me/devices/${installId}/test`, { method: 'POST', as: subject })
+
+  /** The same app and database, with different push wiring. */
+  async function withPush(push: PushDeps, installId: string, subject: string) {
+    const app = createApp({ ...t.deps, push })
+    return app.request(`/v1/me/devices/${installId}/test`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await t.tokenFor(subject)}` },
+    })
+  }
+
+  it("sends a literal-text push to the caller's own device and answers 200", async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    await put(installId, subject, validBody({ apnsToken: 'c0ffee', apnsEnvironment: 'production' }))
+
+    const res = await testPush(installId, subject)
+    expect(res.status).toBe(200)
+    expect(await body(res)).toEqual({ delivered: true })
+    expect(t.sent).toHaveLength(1)
+    expect(t.sent[0]!.target).toEqual({ token: 'c0ffee', environment: 'production', topic: TEST_PUSH_TOPIC })
+    expect(t.sent[0]!.message).toMatchObject({ title: 'Imontour', body: 'Test notification', kind: 'test' })
+    // Literal text only: no ids, no trip content.
+    expect(Object.keys(t.sent[0]!.message).sort()).toEqual(['body', 'expiresAt', 'kind', 'title'])
+  })
+
+  it("is 404 for someone else's installId and for a missing one, and sends nothing", async () => {
+    const owner = randomUUID()
+    const installId = randomUUID()
+    await put(installId, owner, validBody())
+    await expectError(await testPush(installId, randomUUID()), 404, 'not_found')
+    await expectError(await testPush(randomUUID(), owner), 404, 'not_found')
+    expect(t.sent).toHaveLength(0)
+  })
+
+  it('is 404 when the route is disabled, even with no sender configured', async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    await put(installId, subject, validBody())
+    const res = await withPush({ sender: null, topic: null, testRouteEnabled: false }, installId, subject)
+    await expectError(res, 404, 'not_found')
+    const withSender = await withPush({ ...t.deps.push, testRouteEnabled: false }, installId, subject)
+    await expectError(withSender, 404, 'not_found')
+    expect(t.sent).toHaveLength(0)
+  })
+
+  it('is 503 when no sender is configured', async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    await put(installId, subject, validBody())
+    const res = await withPush({ sender: null, topic: null, testRouteEnabled: true }, installId, subject)
+    await expectError(res, 503, 'push_unavailable')
+  })
+
+  it('a token_invalid result removes the record and answers 409', async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    await put(installId, subject, validBody())
+    t.pushState.result = { kind: 'token_invalid', reason: 'BadDeviceToken' }
+    await expectError(await testPush(installId, subject), 409, 'conflict')
+    expect(await rowCount(installId)).toBe(0)
+  })
+
+  it('a failed result answers 502 and keeps the record', async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    await put(installId, subject, validBody())
+    t.pushState.result = { kind: 'failed', status: 403, reason: 'ExpiredProviderToken' }
+    const error = await expectError(await testPush(installId, subject), 502, 'bad_gateway')
+    expect(error.message).toContain('ExpiredProviderToken')
+    expect(await rowCount(installId)).toBe(1)
+  })
+
+  it('a sender that throws answers 502, not 500', async () => {
+    const subject = randomUUID()
+    const installId = randomUUID()
+    await put(installId, subject, validBody())
+    t.pushState.result = 'throw'
+    await expectError(await testPush(installId, subject), 502, 'bad_gateway')
+  })
+
+  it('is 404 for a non-UUID installId and 401 without a token', async () => {
+    await expectError(await testPush('not-a-uuid', randomUUID()), 404, 'not_found')
+    await expectError(await t.request(`/v1/me/devices/${randomUUID()}/test`, { method: 'POST' }), 401, 'unauthorized')
   })
 })

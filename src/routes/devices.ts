@@ -1,4 +1,5 @@
-import { createRoute } from '@hono/zod-openapi'
+import { createRoute, z } from '@hono/zod-openapi'
+import { badGateway, conflict, notFound, pushUnavailable } from '../errors.js'
 import type { PushDeps } from '../push/types.js'
 import type { DeviceRepo } from '../repo/devices.js'
 import { deviceInputSchema, deviceSchema, installIdParamSchema } from '../schemas/device.js'
@@ -24,6 +25,35 @@ const errors = {
     'The token could not be checked because the auth key service is unreachable. Retry later; do not sign the user out.',
   ),
 }
+
+const testDevicePush = createRoute({
+  tags: ['Devices'],
+  security: [{ bearerAuth: [] }],
+  operationId: 'testDevicePush',
+  method: 'post',
+  path: '/v1/me/devices/{installId}/test',
+  summary: 'Send a test push to this device',
+  description:
+    "Sends a short literal-text notification to the caller's own registered device, to check delivery on a real " +
+    'phone. Answers 404 in production (`APP_ENV=prod`), where this route is off, and for a device that is missing or ' +
+    'belongs to someone else. 409: APNs said the token is dead, so the record was removed; register again. 502: APNs ' +
+    'did not deliver (the message says why). 503: the server has no APNs credentials.',
+  request: { params: installIdParamSchema },
+  responses: {
+    200: {
+      description: 'APNs accepted the notification.',
+      content: {
+        'application/json': { schema: z.object({ delivered: z.literal(true) }).openapi('TestPushResult') },
+      },
+    },
+    401: errors.unauthorized,
+    404: errors.notFound,
+    409: errorResponse('APNs rejected the device token; the record was removed.'),
+    500: errors.internal,
+    502: errorResponse('APNs did not deliver the notification.'),
+    503: errorResponse('Push is not configured on this server, or the token could not be checked (auth service down).'),
+  },
+})
 
 const common = { tags: ['Devices'], security: [{ bearerAuth: [] }] }
 
@@ -80,6 +110,9 @@ const deleteDevice = createRoute({
   },
 })
 
+/** A test push that APNs cannot deliver within this time is not worth delivering. */
+const TEST_PUSH_TTL_MS = 60 * 60 * 1000
+
 export function registerDeviceRoutes(app: MeApp, devices: DeviceRepo, push: PushDeps): void {
   app.openapi(putDevice, async (c) => {
     const { installId } = c.req.valid('param')
@@ -90,5 +123,34 @@ export function registerDeviceRoutes(app: MeApp, devices: DeviceRepo, push: Push
   app.openapi(deleteDevice, async (c) => {
     await devices.remove(c.get('userId'), c.req.valid('param').installId)
     return c.body(null, 204)
+  })
+
+  app.openapi(testDevicePush, async (c) => {
+    if (!push.testRouteEnabled) throw notFound()
+    const target = await devices.getPushTarget(c.get('userId'), c.req.valid('param').installId)
+    if (!target) throw notFound()
+    if (!push.sender) throw pushUnavailable()
+
+    const result = await push.sender
+      .send(target, {
+        title: 'Imontour',
+        body: 'Test notification',
+        kind: 'test',
+        expiresAt: new Date(Date.now() + TEST_PUSH_TTL_MS),
+      })
+      .catch((err: unknown) => {
+        console.error(`test push failed (request ${c.get('requestId') ?? '-'})`, err)
+        return null
+      })
+    if (!result) throw badGateway('Push was not delivered: the sender failed')
+    if (result.kind === 'token_invalid') {
+      // APNs will never accept this token again; stop keeping it.
+      await devices.remove(c.get('userId'), c.req.valid('param').installId)
+      throw conflict(`APNs rejected the device token (${result.reason}); the device was removed. Register it again.`)
+    }
+    if (result.kind === 'failed') {
+      throw badGateway(`Push was not delivered: ${result.status ?? 'network error'} ${result.reason}`.trim())
+    }
+    return c.json({ delivered: true as const }, 200)
   })
 }
