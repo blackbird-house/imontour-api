@@ -9,6 +9,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}T.*Z$/
 
 function input(overrides: Partial<DeviceInput> = {}): DeviceInput {
   return {
+    bundleId: TOPIC,
     apnsToken: 'a1b2c3d4',
     apnsEnvironment: 'development',
     platform: 'ios',
@@ -39,7 +40,7 @@ describe('device repository', () => {
   it('upserts a device and returns the stored record with createdAt and updatedAt', async () => {
     const user = await newUser()
     const body = input({ preferences: { tripReminders: true, someFutureKey: 'kept', count: 2, gone: null } })
-    expect(await devices.upsert(user, randomUUID(), body, TOPIC)).toEqual({
+    expect(await devices.upsert(user, randomUUID(), body)).toEqual({
       ...body,
       createdAt: expect.stringMatching(ISO),
       updatedAt: expect.stringMatching(ISO),
@@ -49,9 +50,9 @@ describe('device repository', () => {
   it('a second upsert of the same installId updates in place and keeps createdAt', async () => {
     const user = await newUser()
     const installId = randomUUID()
-    const first = await devices.upsert(user, installId, input(), TOPIC)
+    const first = await devices.upsert(user, installId, input())
     await new Promise((r) => setTimeout(r, 5))
-    const second = await devices.upsert(user, installId, input({ apnsToken: 'ffee', appVersion: '0.8.0' }), TOPIC)
+    const second = await devices.upsert(user, installId, input({ apnsToken: 'ffee', appVersion: '0.8.0' }))
 
     expect(second).toMatchObject({ apnsToken: 'ffee', appVersion: '0.8.0', createdAt: first.createdAt })
     expect(second.updatedAt > first.updatedAt).toBe(true)
@@ -63,8 +64,8 @@ describe('device repository', () => {
     const first = await newUser()
     const second = await newUser()
     const installId = randomUUID()
-    await devices.upsert(first, installId, input({ apnsToken: 'aa' }), TOPIC)
-    await devices.upsert(second, installId, input({ apnsToken: 'bb' }), TOPIC)
+    await devices.upsert(first, installId, input({ apnsToken: 'aa' }))
+    await devices.upsert(second, installId, input({ apnsToken: 'bb' }))
 
     expect(await devices.getPushTarget(first, installId)).toBeNull()
     await devices.remove(first, installId)
@@ -79,7 +80,7 @@ describe('device repository', () => {
     const owner = await newUser()
     const other = await newUser()
     const installId = randomUUID()
-    await devices.upsert(owner, installId, input(), TOPIC)
+    await devices.upsert(owner, installId, input())
 
     await devices.remove(other, installId)
     expect(await devices.getPushTarget(owner, installId)).not.toBeNull()
@@ -93,9 +94,9 @@ describe('device repository', () => {
   it('remove with a token only deletes a record that still holds that token', async () => {
     const owner = await newUser()
     const installId = randomUUID()
-    await devices.upsert(owner, installId, input({ apnsToken: 'aa11' }), TOPIC)
+    await devices.upsert(owner, installId, input({ apnsToken: 'aa11' }))
     // The app re-registered with a new token while a push to the old one was failing.
-    await devices.upsert(owner, installId, input({ apnsToken: 'bb22' }), TOPIC)
+    await devices.upsert(owner, installId, input({ apnsToken: 'bb22' }))
     await devices.remove(owner, installId, 'aa11')
     expect(await devices.getPushTarget(owner, installId)).toMatchObject({ token: 'bb22' })
     await devices.remove(owner, installId, 'bb22')
@@ -106,12 +107,16 @@ describe('device repository', () => {
     const owner = await newUser()
     const other = await newUser()
     const installId = randomUUID()
-    await devices.upsert(owner, installId, input({ apnsToken: 'abcdef', apnsEnvironment: 'production' }), null)
+    await devices.upsert(
+      owner,
+      installId,
+      input({ apnsToken: 'abcdef', apnsEnvironment: 'production', bundleId: 'com.blackbird.imontour' }),
+    )
 
     expect(await devices.getPushTarget(owner, installId)).toEqual({
       token: 'abcdef',
       environment: 'production',
-      topic: null,
+      topic: 'com.blackbird.imontour',
     })
     expect(await devices.getPushTarget(other, installId)).toBeNull()
     expect(await devices.getPushTarget(owner, randomUUID())).toBeNull()
@@ -124,11 +129,11 @@ describe('device repository', () => {
     const ids = Array.from({ length: MAX_DEVICES_PER_USER }, () => randomUUID())
     for (const [i, id] of ids.entries()) {
       const day = String(i + 2).padStart(2, '0')
-      await devices.upsert(user, id, input({ lastActiveAt: `2026-11-${day}T09:00:00.000Z` }), TOPIC)
+      await devices.upsert(user, id, input({ lastActiveAt: `2026-11-${day}T09:00:00.000Z` }))
     }
     // The 21st is older than all of them, yet it is the one just written.
     const newest = randomUUID()
-    await devices.upsert(user, newest, input({ lastActiveAt: '2026-11-01T09:00:00.000Z' }), TOPIC)
+    await devices.upsert(user, newest, input({ lastActiveAt: '2026-11-01T09:00:00.000Z' }))
 
     const rows = await ctx.db<{ install_id: string }[]>`
       select install_id from ${ctx.db(ctx.schema)}.devices where user_id = ${user}`
@@ -144,8 +149,8 @@ describe('device repository', () => {
     const other = await newUser()
     const mine = randomUUID()
     const theirs = randomUUID()
-    await devices.upsert(user, mine, input(), TOPIC)
-    await devices.upsert(other, theirs, input(), TOPIC)
+    await devices.upsert(user, mine, input())
+    await devices.upsert(other, theirs, input())
 
     await ctx.db`delete from ${ctx.db(ctx.schema)}.users where id = ${user}`
 

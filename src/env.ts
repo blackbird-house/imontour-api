@@ -12,8 +12,11 @@ export type AuthConfig = {
 export type IdentityAdminConfig = { url: string; serviceKey: string }
 /** Credentials for revoking the Sign in with Apple grant when an account is deleted. */
 export type AppleRevokeConfig = { teamId: string; keyId: string; privateKey: string; clientId: string }
-/** Credentials and topic for sending push notifications over APNs (token-based auth with a .p8 key). */
-export type ApnsEnvConfig = { teamId: string; keyId: string; privateKey: string; topic: string }
+/**
+ * Credentials for sending push notifications over APNs (token-based auth with a .p8 key), and the bundle ids
+ * (APNs topics) devices may register with.
+ */
+export type ApnsEnvConfig = { teamId: string; keyId: string; privateKey: string; topics: string[] }
 export type Config = {
   appEnv: AppEnv
   port: number
@@ -60,7 +63,7 @@ const schema = z.object({
   APNS_TEAM_ID: optional,
   APNS_KEY_ID: optional,
   APNS_PRIVATE_KEY: optional,
-  APNS_TOPIC: optional,
+  APNS_TOPICS: optional,
   ADMIN_API_KEY: z.string().trim().min(32, 'must be at least 32 characters (e.g. `openssl rand -hex 32`)').optional(),
   CONFIG_FILE: z.string().trim().min(1).default('config/remote-config.json'),
 })
@@ -125,9 +128,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     throw new ConfigError('APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY and APPLE_CLIENT_ID must be set together')
   }
 
-  const apns = [e.APNS_TEAM_ID, e.APNS_KEY_ID, e.APNS_PRIVATE_KEY, e.APNS_TOPIC]
+  const apns = [e.APNS_TEAM_ID, e.APNS_KEY_ID, e.APNS_PRIVATE_KEY, e.APNS_TOPICS]
   if (apns.some(Boolean) && !apns.every(Boolean)) {
-    throw new ConfigError('APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY and APNS_TOPIC must be set together')
+    throw new ConfigError('APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY and APNS_TOPICS must be set together')
   }
 
   if (e.APP_ENV !== 'local' && isLocalHost(hostOf(e.DATABASE_URL))) {
@@ -158,12 +161,17 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       clientId: e.APPLE_CLIENT_ID,
     }
   }
-  if (e.APNS_TEAM_ID && e.APNS_KEY_ID && e.APNS_PRIVATE_KEY && e.APNS_TOPIC) {
+  const topics = (e.APNS_TOPICS ?? '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+  if (e.APNS_TOPICS && topics.length === 0) throw new ConfigError('APNS_TOPICS: list at least one bundle id')
+  if (e.APNS_TEAM_ID && e.APNS_KEY_ID && e.APNS_PRIVATE_KEY && e.APNS_TOPICS) {
     config.apns = {
       teamId: e.APNS_TEAM_ID,
       keyId: e.APNS_KEY_ID,
       privateKey: e.APNS_PRIVATE_KEY,
-      topic: e.APNS_TOPIC,
+      topics,
     }
   }
   if (e.ADMIN_API_KEY) config.adminApiKey = e.ADMIN_API_KEY

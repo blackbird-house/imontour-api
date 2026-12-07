@@ -29,7 +29,7 @@ export interface PushSender {
 export type PushDeps = {
   /** Null when push is not configured. */
   sender: PushSender | null
-  /** APNs topic stored on each device record; null when not configured. */
-  topic: string | null
+  /** Bundle ids a device may register with (the topics this server sends for); null when push is not configured. */
+  topics: readonly string[] | null
   testRouteEnabled: boolean
 }

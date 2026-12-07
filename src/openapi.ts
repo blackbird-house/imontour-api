@@ -28,7 +28,7 @@ export function buildOpenApiDocument(): object {
     pingDatabase: unused,
     exporter: new Proxy({}, { get: () => unused }) as never,
     devices: new Proxy({}, { get: () => unused }) as never,
-    push: { sender: null, topic: null, testRouteEnabled: true },
+    push: { sender: null, topics: null, testRouteEnabled: true },
   })
   return app.getOpenAPI31Document({
     openapi: '3.1.0',

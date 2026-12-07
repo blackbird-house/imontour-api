@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp, MAX_BODY_BYTES } from '../../src/app.js'
 import type { PushDeps } from '../../src/push/types.js'
-import { createTestApp, TEST_PUSH_TOPIC } from '../helpers/app.js'
+import { createTestApp, TEST_PUSH_TOPIC, TEST_PUSH_TOPIC_STAGING } from '../helpers/app.js'
 
 type TestApp = Awaited<ReturnType<typeof createTestApp>>
 type Json = Record<string, unknown>
@@ -27,6 +27,7 @@ async function expectError(res: Response, status: number, code: string): Promise
 }
 
 const validBody = (over: Json = {}): Json => ({
+  bundleId: TEST_PUSH_TOPIC,
   apnsToken: 'a1b2c3d4',
   apnsEnvironment: 'development',
   platform: 'ios',
@@ -68,7 +69,7 @@ describe('PUT /v1/me/devices/{installId}', () => {
       createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
       updatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
     })
-    // The topic of this deployment is stored with the record.
+    // The bundle id the device registered with is its topic.
     const userId = await t.userIdFor(subject)
     expect(await t.deps.devices.getPushTarget(userId, installId)).toEqual({
       token: 'a1b2c3d4',
@@ -122,6 +123,8 @@ describe('PUT /v1/me/devices/{installId}', () => {
     ['a non-hex apnsToken', { apnsToken: 'abcg' }, 'apnsToken'],
     ['a 201 character apnsToken', { apnsToken: 'a'.repeat(201) }, 'apnsToken'],
     ['an empty apnsToken', { apnsToken: '' }, 'apnsToken'],
+    ['a malformed bundleId', { bundleId: 'not a bundle id' }, 'bundleId'],
+    ['a bundleId this server does not send for', { bundleId: 'com.other.app' }, 'bundleId'],
     ['an unknown apnsEnvironment', { apnsEnvironment: 'sandbox' }, 'apnsEnvironment'],
     ['an unknown platform', { platform: 'android' }, 'platform'],
     ['a non-string appVersion', { appVersion: 7 }, 'appVersion'],
@@ -256,7 +259,7 @@ describe('POST /v1/me/devices/{installId}/test', () => {
     const subject = randomUUID()
     const installId = randomUUID()
     await put(installId, subject, validBody())
-    const res = await withPush({ sender: null, topic: null, testRouteEnabled: false }, installId, subject)
+    const res = await withPush({ sender: null, topics: null, testRouteEnabled: false }, installId, subject)
     await expectError(res, 404, 'not_found')
     const withSender = await withPush({ ...t.deps.push, testRouteEnabled: false }, installId, subject)
     await expectError(withSender, 404, 'not_found')
@@ -267,7 +270,7 @@ describe('POST /v1/me/devices/{installId}/test', () => {
     const subject = randomUUID()
     const installId = randomUUID()
     await put(installId, subject, validBody())
-    const res = await withPush({ sender: null, topic: null, testRouteEnabled: true }, installId, subject)
+    const res = await withPush({ sender: null, topics: null, testRouteEnabled: true }, installId, subject)
     await expectError(res, 503, 'push_unavailable')
   })
 
@@ -301,5 +304,40 @@ describe('POST /v1/me/devices/{installId}/test', () => {
   it('is 404 for a non-UUID installId and 401 without a token', async () => {
     await expectError(await testPush('not-a-uuid', randomUUID()), 404, 'not_found')
     await expectError(await t.request(`/v1/me/devices/${randomUUID()}/test`, { method: 'POST' }), 401, 'unauthorized')
+  })
+})
+
+describe('bundleId', () => {
+  it("keeps each device's own bundle id, so a Staging token is sent with the Staging topic", async () => {
+    const subject = randomUUID()
+    const dev = randomUUID()
+    const staging = randomUUID()
+    expect((await put(dev, subject, validBody({ bundleId: TEST_PUSH_TOPIC }))).status).toBe(200)
+    const res = await put(staging, subject, validBody({ bundleId: TEST_PUSH_TOPIC_STAGING, apnsToken: 'beef' }))
+    expect(res.status).toBe(200)
+    expect((await body(res)).bundleId).toBe(TEST_PUSH_TOPIC_STAGING)
+
+    t.sent.length = 0
+    for (const id of [dev, staging]) {
+      expect((await t.request(`/v1/me/devices/${id}/test`, { method: 'POST', as: subject })).status).toBe(200)
+    }
+    expect(t.sent.map((s) => s.target.topic)).toEqual([TEST_PUSH_TOPIC, TEST_PUSH_TOPIC_STAGING])
+  })
+
+  it('accepts any well-formed bundle id when the server has no push config', async () => {
+    const app = createApp({ ...t.deps, push: { sender: null, topics: null, testRouteEnabled: true } })
+    const res = await app.request(`/v1/me/devices/${randomUUID()}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${await t.tokenFor(randomUUID())}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(validBody({ bundleId: 'com.anything.else' })),
+    })
+    expect(res.status).toBe(200)
+  })
+
+  it('requires a bundleId', async () => {
+    const rest = validBody()
+    delete rest.bundleId
+    const error = await expectError(await put(randomUUID(), randomUUID(), rest), 422, 'unprocessable')
+    expect(error.message.startsWith('bundleId:')).toBe(true)
   })
 })

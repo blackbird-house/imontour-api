@@ -135,7 +135,7 @@ Dev shares the staging project's database but is isolated in its own schema. Mig
 | `AUTH_ADMIN_URL` | no, with `AUTH_ADMIN_SERVICE_KEY` | dev, staging, prod | Supabase project URL, used to delete the auth user on `DELETE /v1/me`. Without it the provider account is left in place | none |
 | `AUTH_ADMIN_SERVICE_KEY` | no, with `AUTH_ADMIN_URL` | dev, staging, prod | Supabase secret key for the call above: a new `sb_secret_...` API key (sent as `apikey` only) or the legacy `service_role` JWT (also sent as bearer). Secret, full admin rights | none |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_CLIENT_ID` | no, all four or none | dev, staging, prod | Let `DELETE /v1/me` revoke the user's Sign in with Apple token (see [Account deletion and Apple](#account-deletion-and-sign-in-with-apple)). Team id, key id and contents of the `.p8` key (newlines may be written `\n`), and the app's bundle id. The key is a secret. Without them the revoke is skipped | none |
-| `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APNS_TOPIC` | no, all four or none | dev, staging, prod | Let the API send push notifications over APNs (see [Push notifications](#push-notifications-devices)). Team id, key id and contents of the `.p8` key with the Apple Push Notifications service enabled (newlines may be written `\n`), and the bundle id of the app build that registers its devices on this deployment (the `apns-topic`). The key is a secret. Without them devices still register, and the test-push route answers 503 | none |
+| `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APNS_TOPICS` | no, all four or none | dev, staging, prod | Let the API send push notifications over APNs (see [Push notifications](#push-notifications-devices)). Team id, key id and contents of the `.p8` key with the Apple Push Notifications service enabled (newlines may be written `\n`), and a comma-separated list of the bundle ids the API sends for (each is an `apns-topic`; a device may only register with one of them). The key is a secret. Without them devices still register, and the test-push route answers 503 | none |
 | `ADMIN_API_KEY` | no | dev, staging, prod | Turns on the operator-only `POST /v1/admin/export` (see [Data export](#data-export-operator-only)). At least 32 characters. Secret. Unset: the route does not exist (404) | none |
 | `CONFIG_FILE` | no | all | Remote config document served at `GET /v1/config` | `config/remote-config.json` |
 
@@ -146,7 +146,7 @@ Safety guards, enforced at startup (a violation throws a `ConfigError` naming th
 - `AUTH_LOCAL_KEY_FILE` is only allowed when `APP_ENV=local`, so self-signed local tokens can never be accepted elsewhere.
 - `AUTH_JWKS_URL` and `AUTH_JWT_SECRET` are mutually exclusive, and one of them is required outside local.
 - `AUTH_ADMIN_URL` and `AUTH_ADMIN_SERVICE_KEY` must be set together or not at all.
-- `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPIC` must be set together or not at all.
+- `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPICS` must be set together or not at all.
 - Empty strings count as unset.
 
 ## Auth
@@ -246,9 +246,9 @@ The API sends push notifications to the iOS app over APNs directly (no Firebase;
 - `POST /v1/me/devices/{installId}/test`: sends a literal "Test notification" to the caller's own device, to check delivery on a real phone. `404` in production (`APP_ENV=prod`) and for a device that is missing or not the caller's; `409` when APNs rejected the token (the record is removed); `502` when APNs did not deliver; `503` when the server has no APNs credentials.
 - Account deletion removes the user's devices (foreign key cascade on `devices.user_id`).
 
-**Apple Developer setup (once per team).** Create a key under Keys with the *Apple Push Notifications service (APNs)* capability, download the `.p8` once, and note its key id and the team id. One key serves all three environments. Each App ID (`com.blackbird.imontour.dev`, `.staging` and the production id) needs the Push Notifications capability. Set `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPIC` on the deployment.
+**Apple Developer setup (once per team).** Create a key under Keys with the *Apple Push Notifications service (APNs)* capability, download the `.p8` once, and note its key id and the team id. One key serves all three environments. Each App ID (`com.blackbird.imontour.dev`, `.staging` and the production id) needs the Push Notifications capability. Set `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPICS` (for example `com.blackbird.imontour.dev,com.blackbird.imontour.staging`) on the deployment.
 
-**The topic is one value per deployment.** The device record does not carry the app's bundle id, so every record registered while a deployment runs is stored with that deployment's `APNS_TOPIC`. While dev and staging builds share one Vercel environment, a token from a build with another bundle id is rejected by APNs (`DeviceTokenNotForTopic`) and the record is removed. Separate environments per bundle id remove the limit.
+**The topic is per device.** The app sends its `bundleId` in the `PUT`, and the record keeps it as its `apns-topic`, so builds with different bundle ids can share one deployment (today dev and staging share one Vercel environment) and a Staging token is never sent with the Production topic. When `APNS_TOPICS` is set, a `bundleId` outside the list is a `422` naming the field, which catches a typo before it stores a token that can never receive. Without `APNS_TOPICS` any well-formed bundle id is stored (push is off anyway).
 
 The sender is `src/push/apns.ts` (ES256 provider token with `jose`, signed at most once per 50 minutes, HTTP/2 through `node:http2`). A `410`, `BadDeviceToken` or `DeviceTokenNotForTopic` answer means the token is dead; anything else is a retryable failure. Tests use a fake transport and a fake sender, so no test talks to Apple.
 
@@ -426,7 +426,7 @@ Dev shares the staging project's database but is isolated in its own schema. Mig
 | `AUTH_ADMIN_URL` | no, with `AUTH_ADMIN_SERVICE_KEY` | dev, staging, prod | Supabase project URL, used to delete the auth user on `DELETE /v1/me`. Without it the provider account is left in place | none |
 | `AUTH_ADMIN_SERVICE_KEY` | no, with `AUTH_ADMIN_URL` | dev, staging, prod | Supabase secret key for the call above: a new `sb_secret_...` API key (sent as `apikey` only) or the legacy `service_role` JWT (also sent as bearer). Secret, full admin rights | none |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_CLIENT_ID` | no, all four or none | dev, staging, prod | Let `DELETE /v1/me` revoke the user's Sign in with Apple token (see [Account deletion and Apple](#account-deletion-and-sign-in-with-apple)). Team id, key id and contents of the `.p8` key (newlines may be written `\n`), and the app's bundle id. The key is a secret. Without them the revoke is skipped | none |
-| `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APNS_TOPIC` | no, all four or none | dev, staging, prod | Let the API send push notifications over APNs (see [Push notifications](#push-notifications-devices)). Team id, key id and contents of the `.p8` key with the Apple Push Notifications service enabled (newlines may be written `\n`), and the bundle id of the app build that registers its devices on this deployment (the `apns-topic`). The key is a secret. Without them devices still register, and the test-push route answers 503 | none |
+| `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APNS_TOPICS` | no, all four or none | dev, staging, prod | Let the API send push notifications over APNs (see [Push notifications](#push-notifications-devices)). Team id, key id and contents of the `.p8` key with the Apple Push Notifications service enabled (newlines may be written `\n`), and a comma-separated list of the bundle ids the API sends for (each is an `apns-topic`; a device may only register with one of them). The key is a secret. Without them devices still register, and the test-push route answers 503 | none |
 | `ADMIN_API_KEY` | no | dev, staging, prod | Turns on the operator-only `POST /v1/admin/export` (see [Data export](#data-export-operator-only)). At least 32 characters. Secret. Unset: the route does not exist (404) | none |
 | `CONFIG_FILE` | no | all | Remote config document served at `GET /v1/config` | `config/remote-config.json` |
 
@@ -437,7 +437,7 @@ Safety guards, enforced at startup (a violation throws a `ConfigError` naming th
 - `AUTH_LOCAL_KEY_FILE` is only allowed when `APP_ENV=local`, so self-signed local tokens can never be accepted elsewhere.
 - `AUTH_JWKS_URL` and `AUTH_JWT_SECRET` are mutually exclusive, and one of them is required outside local.
 - `AUTH_ADMIN_URL` and `AUTH_ADMIN_SERVICE_KEY` must be set together or not at all.
-- `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPIC` must be set together or not at all.
+- `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPICS` must be set together or not at all.
 - Empty strings count as unset.
 
 ## Auth
@@ -537,9 +537,9 @@ The API sends push notifications to the iOS app over APNs directly (no Firebase;
 - `POST /v1/me/devices/{installId}/test`: sends a literal "Test notification" to the caller's own device, to check delivery on a real phone. `404` in production (`APP_ENV=prod`) and for a device that is missing or not the caller's; `409` when APNs rejected the token (the record is removed); `502` when APNs did not deliver; `503` when the server has no APNs credentials.
 - Account deletion removes the user's devices (foreign key cascade on `devices.user_id`).
 
-**Apple Developer setup (once per team).** Create a key under Keys with the *Apple Push Notifications service (APNs)* capability, download the `.p8` once, and note its key id and the team id. One key serves all three environments. Each App ID (`com.blackbird.imontour.dev`, `.staging` and the production id) needs the Push Notifications capability. Set `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPIC` on the deployment.
+**Apple Developer setup (once per team).** Create a key under Keys with the *Apple Push Notifications service (APNs)* capability, download the `.p8` once, and note its key id and the team id. One key serves all three environments. Each App ID (`com.blackbird.imontour.dev`, `.staging` and the production id) needs the Push Notifications capability. Set `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPICS` (for example `com.blackbird.imontour.dev,com.blackbird.imontour.staging`) on the deployment.
 
-**The topic is one value per deployment.** The device record does not carry the app's bundle id, so every record registered while a deployment runs is stored with that deployment's `APNS_TOPIC`. While dev and staging builds share one Vercel environment, a token from a build with another bundle id is rejected by APNs (`DeviceTokenNotForTopic`) and the record is removed. Separate environments per bundle id remove the limit.
+**The topic is per device.** The app sends its `bundleId` in the `PUT`, and the record keeps it as its `apns-topic`, so builds with different bundle ids can share one deployment (today dev and staging share one Vercel environment) and a Staging token is never sent with the Production topic. When `APNS_TOPICS` is set, a `bundleId` outside the list is a `422` naming the field, which catches a typo before it stores a token that can never receive. Without `APNS_TOPICS` any well-formed bundle id is stored (push is off anyway).
 
 The sender is `src/push/apns.ts` (ES256 provider token with `jose`, signed at most once per 50 minutes, HTTP/2 through `node:http2`). A `410`, `BadDeviceToken` or `DeviceTokenNotForTopic` answer means the token is dead; anything else is a retryable failure. Tests use a fake transport and a fake sender, so no test talks to Apple.
 

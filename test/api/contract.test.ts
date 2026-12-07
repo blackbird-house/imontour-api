@@ -431,6 +431,7 @@ describe('/v1/me', () => {
 
 describe('/v1/me/devices', () => {
   const deviceBody = (over: Json = {}): Json => ({
+    bundleId: 'com.blackbird.imontour.dev',
     apnsToken: 'a1b2c3d4e5f6',
     apnsEnvironment: 'development',
     platform: 'ios',

@@ -1,5 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
-import { badGateway, conflict, notFound, pushUnavailable } from '../errors.js'
+import { badGateway, conflict, notFound, pushUnavailable, unprocessable } from '../errors.js'
 import type { PushDeps } from '../push/types.js'
 import type { DeviceRepo } from '../repo/devices.js'
 import { deviceInputSchema, deviceSchema, installIdParamSchema } from '../schemas/device.js'
@@ -118,7 +118,12 @@ const TEST_PUSH_TTL_MS = 60 * 60 * 1000
 export function registerDeviceRoutes(app: MeApp, devices: DeviceRepo, push: PushDeps): void {
   app.openapi(putDevice, async (c) => {
     const { installId } = c.req.valid('param')
-    const device = await devices.upsert(c.get('userId'), installId, c.req.valid('json'), push.topic)
+    const body = c.req.valid('json')
+    // Only bundle ids this server sends for: a typo or a foreign app would store a token that can never receive.
+    if (push.topics && !push.topics.includes(body.bundleId)) {
+      throw unprocessable('bundleId: not one of the bundle ids this server sends notifications for')
+    }
+    const device = await devices.upsert(c.get('userId'), installId, body)
     return c.json(device, 200)
   })
 

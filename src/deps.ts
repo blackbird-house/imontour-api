@@ -33,7 +33,7 @@ export function buildDeps(config: Config, db: Db = createDb(config.databaseUrl))
     devices: createDeviceRepo(db, config.dbSchema),
     push: {
       sender: config.apns ? createApnsSender(config.apns) : null,
-      topic: config.apns?.topic ?? null,
+      topics: config.apns?.topics ?? null,
       // The test-push route is for dev and staging checks on a real device; it does not exist in production.
       testRouteEnabled: config.appEnv !== 'prod',
     },

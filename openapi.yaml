@@ -393,6 +393,13 @@ components:
           pattern: ^[0-9a-fA-F]+$
           description: APNs device token, hex, as given by the system.
           example: a1b2c3d4e5f6
+        bundleId:
+          type: string
+          minLength: 1
+          maxLength: 155
+          pattern: ^[A-Za-z0-9][A-Za-z0-9.-]*$
+          description: Bundle id of the app build that registers. It is the `apns-topic` pushes are sent with, so a Staging token is never sent with the Production topic. When the server has a list of allowed bundle ids, one outside it is a 422.
+          example: com.blackbird.imontour.dev
         apnsEnvironment:
           type: string
           enum:
@@ -445,6 +452,7 @@ components:
             localRemindersSyncedAt: 2026-12-01T09:30:00Z
       required:
         - apnsToken
+        - bundleId
         - apnsEnvironment
         - platform
         - appVersion

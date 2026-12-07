@@ -18,6 +18,7 @@ export type TestRequestInit = RequestInit & {
 }
 
 export const TEST_PUSH_TOPIC = 'com.test.imontour'
+export const TEST_PUSH_TOPIC_STAGING = 'com.test.imontour.staging'
 
 export const TEST_ADMIN_KEY = 'k'.repeat(40)
 
@@ -38,7 +39,7 @@ export function stubDeps(over: Partial<Deps> = {}): Deps {
     pingDatabase: unused,
     exporter: { findByEmail: unused },
     devices: { upsert: unused, remove: unused, getPushTarget: unused },
-    push: { sender: null, topic: null, testRouteEnabled: true },
+    push: { sender: null, topics: null, testRouteEnabled: true },
     ...over,
   }
 }
@@ -83,7 +84,7 @@ export async function createTestApp() {
     exporter: createExportRepo(db, schema),
     adminApiKey: TEST_ADMIN_KEY,
     devices: createDeviceRepo(db, schema),
-    push: { sender, topic: TEST_PUSH_TOPIC, testRouteEnabled: true },
+    push: { sender, topics: [TEST_PUSH_TOPIC, TEST_PUSH_TOPIC_STAGING], testRouteEnabled: true },
   }
   const app = createApp(deps)
 

@@ -22,11 +22,11 @@ describe('buildDeps', () => {
   })
 
   it('has no push sender without APNs credentials, and one with them', () => {
-    expect(buildDeps(config).push).toMatchObject({ sender: null, topic: null })
-    const apns = { teamId: 'T', keyId: 'K', privateKey: 'pem', topic: 'com.test.app' }
+    expect(buildDeps(config).push).toMatchObject({ sender: null, topics: null })
+    const apns = { teamId: 'T', keyId: 'K', privateKey: 'pem', topics: ['com.test.app', 'com.test.app.staging'] }
     const deps = buildDeps({ ...config, apns })
     expect(deps.push.sender).not.toBeNull()
-    expect(deps.push.topic).toBe('com.test.app')
+    expect(deps.push.topics).toEqual(['com.test.app', 'com.test.app.staging'])
   })
 
   it('wires a verifier that rejects garbage tokens', async () => {

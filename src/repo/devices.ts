@@ -10,7 +10,7 @@ export interface DeviceRepo {
    * user held it. Then trims the user to `MAX_DEVICES_PER_USER`, dropping the least recently
    * active, never this record.
    */
-  upsert(userId: string, installId: string, input: DeviceInput, topic: string | null): Promise<Device>
+  upsert(userId: string, installId: string, input: DeviceInput): Promise<Device>
   /**
    * Deletes the record only when `userId` owns it; otherwise does nothing. With `ifToken` it also needs that
    * token to still be the stored one, so removing a dead token never deletes a record the app has just
@@ -25,6 +25,7 @@ export interface DeviceRepo {
 type DeviceRow = {
   apns_token: string
   apns_environment: Device['apnsEnvironment']
+  apns_topic: string
   platform: Device['platform']
   app_version: string
   locale: string
@@ -38,6 +39,7 @@ type DeviceRow = {
 function toDevice(row: DeviceRow): Device {
   return {
     apnsToken: row.apns_token,
+    bundleId: row.apns_topic,
     apnsEnvironment: row.apns_environment,
     platform: row.platform,
     appVersion: row.app_version,
@@ -54,14 +56,14 @@ export function createDeviceRepo(db: Db, schema: string): DeviceRepo {
   const s = db(schema)
 
   return {
-    async upsert(userId, installId, input, topic) {
+    async upsert(userId, installId, input) {
       return db.begin(async (tx) => {
         const [row] = await tx<DeviceRow[]>`
           insert into ${s}.devices (
             install_id, user_id, apns_token, apns_environment, apns_topic, platform,
             app_version, locale, time_zone, last_active_at, preferences)
           values (
-            ${installId}, ${userId}, ${input.apnsToken}, ${input.apnsEnvironment}, ${topic}, ${input.platform},
+            ${installId}, ${userId}, ${input.apnsToken}, ${input.apnsEnvironment}, ${input.bundleId}, ${input.platform},
             ${input.appVersion}, ${input.locale}, ${input.timeZone}, ${input.lastActiveAt},
             ${tx.json(input.preferences)})
           on conflict (install_id) do update set
@@ -76,7 +78,7 @@ export function createDeviceRepo(db: Db, schema: string): DeviceRepo {
             last_active_at = excluded.last_active_at,
             preferences = excluded.preferences,
             updated_at = now()
-          returning apns_token, apns_environment, platform, app_version, locale, time_zone,
+          returning apns_token, apns_environment, apns_topic, platform, app_version, locale, time_zone,
             last_active_at, preferences, created_at, updated_at`
 
         // Keep this record plus the most recently active others, up to the cap.

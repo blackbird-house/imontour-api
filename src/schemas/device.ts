@@ -3,6 +3,7 @@ import { text } from './trip.js'
 import { LOCALE, MAX_LOCALE_LENGTH } from './user.js'
 
 export const MAX_APNS_TOKEN_LENGTH = 200
+export const MAX_BUNDLE_ID_LENGTH = 155
 export const MAX_APP_VERSION_LENGTH = 32
 export const MAX_TIME_ZONE_LENGTH = 64
 export const MAX_PREFERENCES = 50
@@ -57,6 +58,18 @@ export const deviceInputSchema = z
       .max(MAX_APNS_TOKEN_LENGTH)
       .regex(/^[0-9a-fA-F]+$/, 'Expected a hex string')
       .openapi({ description: 'APNs device token, hex, as given by the system.', example: 'a1b2c3d4e5f6' }),
+    bundleId: z
+      .string()
+      .min(1)
+      .max(MAX_BUNDLE_ID_LENGTH)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9.-]*$/, 'Expected a bundle id such as com.example.app')
+      .openapi({
+        description:
+          'Bundle id of the app build that registers. It is the `apns-topic` pushes are sent with, so a Staging ' +
+          'token is never sent with the Production topic. When the server has a list of allowed bundle ids, one ' +
+          'outside it is a 422.',
+        example: 'com.blackbird.imontour.dev',
+      }),
     apnsEnvironment: z
       .enum(['development', 'production'])
       .openapi({ description: '`development` for debug builds, `production` otherwise.', example: 'development' }),
