@@ -198,7 +198,7 @@ curl -s -X POST https://<api>/v1/admin/export \
   -d '{"email":"person@example.com"}' -o export.json
 ```
 
-- Returns `{ exportedAt, users: [{ user, identities, trips }] }`: the profile, sign-in identities and the full trip documents. The email match is case-insensitive; several accounts with the same email are all returned. 404 if there is none.
+- Returns `{ exportedAt, users: [{ user, identities, trips, devices }] }`: the profile, sign-in identities, the full trip documents and the push devices (install id, bundle id, APNs token and environment, platform, app version, locale, time zone, last active time and notification choices). The email match is case-insensitive; several accounts with the same email are all returned. 404 if there is none.
 - **Verify the requester first**: reply only to the address the account is registered with (or have them confirm from inside the app), and send the file through a secure channel.
 - The address travels in the body, not the URL, and the audit log line (`admin export: users <ids>`) never contains it. Wrong or missing key: 401.
 - Rotate the key by changing the env var and redeploying. Remove it to switch the route off.
@@ -489,7 +489,7 @@ curl -s -X POST https://<api>/v1/admin/export \
   -d '{"email":"person@example.com"}' -o export.json
 ```
 
-- Returns `{ exportedAt, users: [{ user, identities, trips }] }`: the profile, sign-in identities and the full trip documents. The email match is case-insensitive; several accounts with the same email are all returned. 404 if there is none.
+- Returns `{ exportedAt, users: [{ user, identities, trips, devices }] }`: the profile, sign-in identities, the full trip documents and the push devices (install id, bundle id, APNs token and environment, platform, app version, locale, time zone, last active time and notification choices). The email match is case-insensitive; several accounts with the same email are all returned. 404 if there is none.
 - **Verify the requester first**: reply only to the address the account is registered with (or have them confirm from inside the app), and send the file through a secure channel.
 - The address travels in the body, not the URL, and the audit log line (`admin export: users <ids>`) never contains it. Wrong or missing key: 401.
 - Rotate the key by changing the env var and redeploying. Remove it to switch the route off.

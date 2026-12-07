@@ -19,6 +19,21 @@ export type UserExport = {
     createdAt: string
     updatedAt: string
   }[]
+  /** Push registrations (one per app install), with the APNs token and notification choices. */
+  devices: {
+    installId: string
+    bundleId: string | null
+    apnsToken: string | null
+    apnsEnvironment: string | null
+    platform: string | null
+    appVersion: string | null
+    locale: string | null
+    timeZone: string | null
+    lastActiveAt: string | null
+    preferences: unknown
+    createdAt: string
+    updatedAt: string
+  }[]
 }
 
 /** Everything we hold about a person, for answering a data-access request. Operator use only. */
@@ -46,6 +61,21 @@ type TripRow = {
   updated_at: Date
 }
 
+type DeviceRow = {
+  install_id: string
+  apns_topic: string | null
+  apns_token: string | null
+  apns_environment: string | null
+  platform: string | null
+  app_version: string | null
+  locale: string | null
+  time_zone: string | null
+  last_active_at: Date | null
+  preferences: unknown
+  created_at: Date
+  updated_at: Date
+}
+
 export function createExportRepo(db: Db, schema: string): ExportRepo {
   const s = db(schema)
   return {
@@ -60,6 +90,10 @@ export function createExportRepo(db: Db, schema: string): ExportRepo {
           const trips = await db<TripRow[]>`
             select id, name, schema_version, revision, destinations, created_at, updated_at
             from ${s}.trips where user_id = ${u.id} order by created_at, id`
+          const devices = await db<DeviceRow[]>`
+            select install_id, apns_topic, apns_token, apns_environment, platform, app_version, locale, time_zone,
+                   last_active_at, preferences, created_at, updated_at
+            from ${s}.devices where user_id = ${u.id} order by created_at, install_id`
           return {
             user: {
               id: u.id,
@@ -82,6 +116,20 @@ export function createExportRepo(db: Db, schema: string): ExportRepo {
               destinations: t.destinations,
               createdAt: t.created_at.toISOString(),
               updatedAt: t.updated_at.toISOString(),
+            })),
+            devices: devices.map((d) => ({
+              installId: d.install_id,
+              bundleId: d.apns_topic,
+              apnsToken: d.apns_token,
+              apnsEnvironment: d.apns_environment,
+              platform: d.platform,
+              appVersion: d.app_version,
+              locale: d.locale,
+              timeZone: d.time_zone,
+              lastActiveAt: d.last_active_at?.toISOString() ?? null,
+              preferences: d.preferences,
+              createdAt: d.created_at.toISOString(),
+              updatedAt: d.updated_at.toISOString(),
             })),
           }
         }),
