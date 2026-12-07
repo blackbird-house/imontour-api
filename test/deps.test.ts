@@ -14,6 +14,21 @@ const config = loadConfig({
 afterAll(stopTestDatabase)
 
 describe('buildDeps', () => {
+  it('turns the test-push route off in prod and on elsewhere', () => {
+    expect(buildDeps({ ...config, appEnv: 'prod' }).push.testRouteEnabled).toBe(false)
+    for (const appEnv of ['dev', 'staging', 'local'] as const) {
+      expect(buildDeps({ ...config, appEnv }).push.testRouteEnabled, appEnv).toBe(true)
+    }
+  })
+
+  it('has no push sender without APNs credentials, and one with them', () => {
+    expect(buildDeps(config).push).toMatchObject({ sender: null, topic: null })
+    const apns = { teamId: 'T', keyId: 'K', privateKey: 'pem', topic: 'com.test.app' }
+    const deps = buildDeps({ ...config, apns })
+    expect(deps.push.sender).not.toBeNull()
+    expect(deps.push.topic).toBe('com.test.app')
+  })
+
   it('wires a verifier that rejects garbage tokens', async () => {
     const { db, schema, drop } = await createTestSchema({ migrate: false })
     try {

@@ -11,8 +11,12 @@ export interface DeviceRepo {
    * active, never this record.
    */
   upsert(userId: string, installId: string, input: DeviceInput, topic: string | null): Promise<Device>
-  /** Deletes the record only when `userId` owns it; otherwise does nothing. */
-  remove(userId: string, installId: string): Promise<void>
+  /**
+   * Deletes the record only when `userId` owns it; otherwise does nothing. With `ifToken` it also needs that
+   * token to still be the stored one, so removing a dead token never deletes a record the app has just
+   * re-registered with a fresh one.
+   */
+  remove(userId: string, installId: string, ifToken?: string): Promise<void>
   /** Null when there is no such record or `userId` does not own it. */
   getPushTarget(userId: string, installId: string): Promise<PushTarget | null>
 }
@@ -87,8 +91,9 @@ export function createDeviceRepo(db: Db, schema: string): DeviceRepo {
       })
     },
 
-    async remove(userId, installId) {
-      await db`delete from ${s}.devices where install_id = ${installId} and user_id = ${userId}`
+    async remove(userId, installId, ifToken) {
+      const sameToken = ifToken === undefined ? db`` : db`and apns_token = ${ifToken}`
+      await db`delete from ${s}.devices where install_id = ${installId} and user_id = ${userId} ${sameToken}`
     },
 
     async getPushTarget(userId, installId) {

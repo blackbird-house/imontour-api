@@ -47,7 +47,9 @@ const testDevicePush = createRoute({
       },
     },
     401: errors.unauthorized,
-    404: errors.notFound,
+    404: errorResponse(
+      "The device is missing or not the caller's, the route is off in production, or `installId` is not a UUID.",
+    ),
     409: errorResponse('APNs rejected the device token; the record was removed.'),
     500: errors.internal,
     502: errorResponse('APNs did not deliver the notification.'),
@@ -145,7 +147,7 @@ export function registerDeviceRoutes(app: MeApp, devices: DeviceRepo, push: Push
     if (!result) throw badGateway('Push was not delivered: the sender failed')
     if (result.kind === 'token_invalid') {
       // APNs will never accept this token again; stop keeping it.
-      await devices.remove(c.get('userId'), c.req.valid('param').installId)
+      await devices.remove(c.get('userId'), c.req.valid('param').installId, target.token)
       throw conflict(`APNs rejected the device token (${result.reason}); the device was removed. Register it again.`)
     }
     if (result.kind === 'failed') {

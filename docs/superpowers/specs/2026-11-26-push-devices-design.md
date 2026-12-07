@@ -53,6 +53,8 @@ The app cannot register for server push until the API accepts a device record, a
 
 **Docs and housekeeping (same change, per project rules):** README (env vars, endpoints), `openapi.yaml` regenerated and `openapi:check` clean, Bruno collection regenerated, the push credentials added to `env/*.env.example`, and a privacy note in `docs/legal` listing the new data (token, platform, app version, locale, time zone, notification choices).
 
+Where the tests live: the owner move, the 20-device cap and the delete cascade are tested in process against the real schema (`test/repo/devices.test.ts`, `test/routes/devices.test.ts`), because the black-box suite (`test/api`) has one user token and cannot cover them.
+
 ## Left to the builder
 
 Exact error codes and message text (follow the existing envelope), file layout under `src/routes` and `src/repo` (follow `me.ts` and `users.ts`), the fake sender's shape, and test coverage (unit tests with the fake sender; contract tests for the endpoints, the owner move, the 20-device cap and the delete cascade).

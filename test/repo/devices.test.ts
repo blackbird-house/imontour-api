@@ -90,6 +90,18 @@ describe('device repository', () => {
     await expect(devices.remove(owner, installId)).resolves.toBeUndefined()
   })
 
+  it('remove with a token only deletes a record that still holds that token', async () => {
+    const owner = await newUser()
+    const installId = randomUUID()
+    await devices.upsert(owner, installId, input({ apnsToken: 'aa11' }), TOPIC)
+    // The app re-registered with a new token while a push to the old one was failing.
+    await devices.upsert(owner, installId, input({ apnsToken: 'bb22' }), TOPIC)
+    await devices.remove(owner, installId, 'aa11')
+    expect(await devices.getPushTarget(owner, installId)).toMatchObject({ token: 'bb22' })
+    await devices.remove(owner, installId, 'bb22')
+    expect(await devices.getPushTarget(owner, installId)).toBeNull()
+  })
+
   it('getPushTarget returns token, environment and topic for the owner and null for anyone else', async () => {
     const owner = await newUser()
     const other = await newUser()

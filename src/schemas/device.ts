@@ -11,6 +11,8 @@ export const MAX_PREFERENCE_STRING_LENGTH = 200
 export const TRIP_START_LEAD_DAYS = [0, 1, 3, 7] as const
 
 function isTimeZone(timeZone: string): boolean {
+  // Intl also accepts UTC offsets such as +01:00, which Postgres reads with the opposite sign. IANA names only.
+  if (/^[+-]/.test(timeZone)) return false
   try {
     new Intl.DateTimeFormat('en', { timeZone })
     return true
@@ -59,7 +61,7 @@ export const deviceInputSchema = z
       .enum(['development', 'production'])
       .openapi({ description: '`development` for debug builds, `production` otherwise.', example: 'development' }),
     platform: z.enum(['ios', 'ipados', 'macos']).openapi({ example: 'ios' }),
-    appVersion: text.max(MAX_APP_VERSION_LENGTH).openapi({ example: '0.7.0' }),
+    appVersion: text.min(1).max(MAX_APP_VERSION_LENGTH).openapi({ example: '0.7.0' }),
     locale: text
       .max(MAX_LOCALE_LENGTH)
       .regex(LOCALE, 'Expected a BCP 47 language tag such as en or en-GB')

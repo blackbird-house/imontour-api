@@ -409,6 +409,7 @@ components:
           example: ios
         appVersion:
           type: string
+          minLength: 1
           maxLength: 32
           example: 0.7.0
         locale:
@@ -1312,7 +1313,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`installId` is not a UUID."
+          description: The device is missing or not the caller's, the route is off in production, or `installId` is not a UUID.
           content:
             application/json:
               schema:
