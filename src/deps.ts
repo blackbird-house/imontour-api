@@ -5,7 +5,9 @@ import { createUserResolver } from './auth/resolver.js'
 import { createSupabaseIdentityAdmin } from './auth/supabaseAdmin.js'
 import { createVerifier } from './auth/verifier.js'
 import { createDb, type Db } from './db/client.js'
+import { createApnsSender } from './push/apns.js'
 import type { Config } from './env.js'
+import { createDeviceRepo } from './repo/devices.js'
 import { createExportRepo } from './repo/export.js'
 import { createTripRepo } from './repo/trips.js'
 import { createUserRepo } from './repo/users.js'
@@ -28,6 +30,13 @@ export function buildDeps(config: Config, db: Db = createDb(config.databaseUrl))
     appleRevoker: config.appleRevoke ? createAppleRevoker(config.appleRevoke) : createNoopAppleRevoker(),
     remoteConfig: createFileConfigSource(config.configFile),
     exporter: createExportRepo(db, config.dbSchema),
+    devices: createDeviceRepo(db, config.dbSchema),
+    push: {
+      sender: config.apns ? createApnsSender(config.apns) : null,
+      topics: config.apns?.topics ?? null,
+      // The test-push route is for dev and staging checks on a real device; it does not exist in production.
+      testRouteEnabled: config.appEnv !== 'prod',
+    },
     ...(config.adminApiKey ? { adminApiKey: config.adminApiKey } : {}),
     pingDatabase: async () => {
       await db`select 1`

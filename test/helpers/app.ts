@@ -4,6 +4,8 @@ import { createUserResolver } from '../../src/auth/resolver.js'
 import { createVerifier } from '../../src/auth/verifier.js'
 import { createTripRepo } from '../../src/repo/trips.js'
 import { createExportRepo } from '../../src/repo/export.js'
+import { createDeviceRepo } from '../../src/repo/devices.js'
+import type { PushMessage, PushResult, PushSender, PushTarget } from '../../src/push/types.js'
 import { createUserRepo } from '../../src/repo/users.js'
 import { createTestSchema, stopTestDatabase } from './db.js'
 import { TEST_AUDIENCE, TEST_ISSUER, jwksFor, makeKeyPair, signToken } from './tokens.js'
@@ -14,6 +16,9 @@ export type TestRequestInit = RequestInit & {
   /** Serialized as the JSON body, with `Content-Type: application/json`. */
   json?: unknown
 }
+
+export const TEST_PUSH_TOPIC = 'com.test.imontour'
+export const TEST_PUSH_TOPIC_STAGING = 'com.test.imontour.staging'
 
 export const TEST_ADMIN_KEY = 'k'.repeat(40)
 
@@ -33,6 +38,8 @@ export function stubDeps(over: Partial<Deps> = {}): Deps {
     remoteConfig: stubRemoteConfig,
     pingDatabase: unused,
     exporter: { findByEmail: unused },
+    devices: { upsert: unused, remove: unused, getPushTarget: unused },
+    push: { sender: null, topics: null, testRouteEnabled: true },
     ...over,
   }
 }
@@ -53,6 +60,16 @@ export async function createTestApp() {
     },
   }
   const resolveUser = createUserResolver(db, schema)
+  // A fake APNs sender: records what it was asked to send and answers with `pushState.result` (or throws).
+  const sent: { target: PushTarget; message: PushMessage }[] = []
+  const pushState: { result: PushResult | 'throw' } = { result: { kind: 'delivered' } }
+  const sender: PushSender = {
+    send: async (target, message) => {
+      sent.push({ target, message })
+      if (pushState.result === 'throw') throw new Error('sender exploded')
+      return pushState.result
+    },
+  }
   const deps: Deps = {
     repo: createTripRepo(db, schema),
     users: createUserRepo(db, schema),
@@ -66,6 +83,8 @@ export async function createTestApp() {
     },
     exporter: createExportRepo(db, schema),
     adminApiKey: TEST_ADMIN_KEY,
+    devices: createDeviceRepo(db, schema),
+    push: { sender, topics: [TEST_PUSH_TOPIC, TEST_PUSH_TOPIC_STAGING], testRouteEnabled: true },
   }
   const app = createApp(deps)
 
@@ -91,5 +110,5 @@ export async function createTestApp() {
     await stopTestDatabase()
   }
 
-  return { app, deps, db, schema, verify, tokenFor, userIdFor, deleted, revoked, request, stop }
+  return { app, deps, db, schema, verify, tokenFor, userIdFor, deleted, revoked, sent, pushState, request, stop }
 }

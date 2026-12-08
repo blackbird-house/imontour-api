@@ -10,8 +10,11 @@ Covers what the **backend** collects; see [data-inventory.md](data-inventory.md)
 | Contact Info | Name (display name) | Yes | Yes | No | App Functionality |
 | User Content | Other User Content (trips and destinations) | Yes | Yes | No | App Functionality |
 | Identifiers | User ID | Yes | Yes | No | App Functionality |
+| Identifiers | Device ID (the push token APNs gives the app) | Yes | Yes | No | App Functionality |
 
 Everything else (Location, Usage Data, Diagnostics, Purchases, Financial Info, Health, Contacts, Browsing History, Search History, Sensitive Info): **not collected by the backend.** Trip coordinates are places the user picks, not device location. If the app uses Core Location or a crash reporter, those categories change.
+
+The push token and the person's notification choices are sent to the backend once they allow notifications and are linked to the account (README, "Push notifications"). Re-check in App Store Connect whether the notification choices need their own entry.
 
 **Tracking:** No. Nothing is shared with data brokers or used for advertising.
 

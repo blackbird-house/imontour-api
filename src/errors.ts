@@ -30,6 +30,9 @@ export const preconditionFailed = (extra: Record<string, unknown> = {}) =>
   new ApiError(412, 'precondition_failed', 'Precondition failed', extra)
 export const preconditionRequired = () => new ApiError(428, 'precondition_required', 'If-Match header is required')
 export const payloadTooLarge = () => new ApiError(413, 'payload_too_large', 'Payload too large')
+export const badGateway = (message: string) => new ApiError(502, 'bad_gateway', message)
+export const pushUnavailable = () =>
+  new ApiError(503, 'push_unavailable', 'Push notifications are not configured on this server')
 export const unprocessable = (message: string) => new ApiError(422, 'unprocessable', message)
 
 const HTTP_EXCEPTION_CODES: Record<number, string> = {

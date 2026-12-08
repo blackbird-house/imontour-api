@@ -57,6 +57,24 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...base, ...apple, APPLE_KEY_ID: undefined })).toThrow(/must be set together/)
   })
 
+  it('loads APNs credentials only when all four are set', () => {
+    const apns = { APNS_TEAM_ID: 'T', APNS_KEY_ID: 'K', APNS_PRIVATE_KEY: 'pem', APNS_TOPICS: 'com.x' }
+    expect(loadConfig(base).apns).toBeUndefined()
+    expect(loadConfig({ ...base, ...apns }).apns).toEqual({
+      teamId: 'T',
+      keyId: 'K',
+      privateKey: 'pem',
+      topics: ['com.x'],
+    })
+    expect(loadConfig({ ...base, ...apns, APNS_TOPICS: ' com.x , com.x.staging ,' }).apns?.topics).toEqual([
+      'com.x',
+      'com.x.staging',
+    ])
+    expect(() => loadConfig({ ...base, ...apns, APNS_TOPICS: ' , ' })).toThrow(/APNS_TOPICS/)
+    expect(() => loadConfig({ ...base, ...apns, APNS_TOPICS: undefined })).toThrow(/APNS_.* must be set together/)
+    expect(() => loadConfig({ ...base, APNS_KEY_ID: 'K' })).toThrow(/must be set together/)
+  })
+
   it('throws naming DATABASE_URL when missing', () => {
     expect(() => loadConfig({ ...base, DATABASE_URL: undefined })).toThrow(ConfigError)
     expect(() => loadConfig({ ...base, DATABASE_URL: undefined })).toThrow(/DATABASE_URL/)

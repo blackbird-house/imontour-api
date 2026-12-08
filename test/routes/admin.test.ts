@@ -10,6 +10,7 @@ type Exported = {
     user: Json
     identities: Json[]
     trips: Json[]
+    devices: Json[]
   }[]
 }
 
@@ -58,6 +59,42 @@ describe('POST /v1/admin/export', () => {
     expect(u.identities).toHaveLength(1)
     expect(u.trips).toHaveLength(1)
     expect(u.trips[0]).toMatchObject({ name: 'Japan', schemaVersion: 1, revision: 1, destinations: [] })
+    expect(u.devices).toEqual([])
+  })
+
+  it("includes the account's push devices with token and notification choices, and not other users' devices", async () => {
+    const email = `${randomUUID()}@example.com`
+    const subject = randomUUID()
+    const id = await t.userIdFor(subject)
+    await t.db`update ${t.db(t.schema)}.users set email = ${email} where id = ${id}`
+    const installId = randomUUID()
+    const device = {
+      bundleId: 'com.test.imontour',
+      apnsToken: 'c0ffee',
+      apnsEnvironment: 'production',
+      platform: 'ios',
+      appVersion: '0.7.0',
+      locale: 'en-GB',
+      timeZone: 'Europe/London',
+      lastActiveAt: '2026-12-01T09:30:00Z',
+      preferences: { tripReminders: true, tripStartLeadDays: 3 },
+    }
+    expect((await t.request(`/v1/me/devices/${installId}`, { method: 'PUT', as: subject, json: device })).status).toBe(
+      200,
+    )
+    // Someone else's device must not show up.
+    await t.request(`/v1/me/devices/${randomUUID()}`, { method: 'PUT', as: randomUUID(), json: device })
+
+    const body = (await (await asAdmin(email)).json()) as Exported
+    expect(body.users[0]!.devices).toEqual([
+      {
+        ...device,
+        installId,
+        lastActiveAt: '2026-12-01T09:30:00.000Z',
+        createdAt: expect.any(String),
+        updatedAt: expect.any(String),
+      },
+    ])
   })
 
   it('is 404 for an address we hold nothing for', async () => {

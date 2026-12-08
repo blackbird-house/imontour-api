@@ -5,7 +5,7 @@ import { createTestSchema, insertUser, stopTestDatabase } from '../helpers/db.js
 import { TEST_ISSUER } from '../helpers/tokens.js'
 
 const ISSUER = 'https://issuer.test/auth/v1'
-const MIGRATIONS = ['001_trips.sql', '002_users.sql', '003_enable_rls.sql']
+const MIGRATIONS = ['001_trips.sql', '002_users.sql', '003_enable_rls.sql', '004_devices.sql']
 
 describe('runMigrations', () => {
   let ctx: Awaited<ReturnType<typeof createTestSchema>>
@@ -29,7 +29,7 @@ describe('runMigrations', () => {
       select c.relname, c.relrowsecurity as rls
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = ${ctx.schema} and c.relkind = 'r' order by c.relname`
-    expect(rows.map((r) => r.relname)).toEqual(['identities', 'schema_migrations', 'trips', 'users'])
+    expect(rows.map((r) => r.relname)).toEqual(['devices', 'identities', 'schema_migrations', 'trips', 'users'])
     expect(rows.every((r) => r.rls)).toBe(true)
     const policies = await ctx.db`select 1 from pg_policies where schemaname = ${ctx.schema}`
     expect(policies).toHaveLength(0)
@@ -82,7 +82,7 @@ describe('runMigrations concurrency', () => {
   })
 })
 
-describe('003_enable_rls.sql grants', () => {
+describe('003_enable_rls.sql and 004_devices.sql grants', () => {
   let ctx: Awaited<ReturnType<typeof createTestSchema>>
   const created: string[] = []
 
@@ -120,7 +120,7 @@ describe('003_enable_rls.sql grants', () => {
     await runMigrations(ctx.db, ctx.schema, { authIssuer: ISSUER })
 
     for (const role of ['anon', 'authenticated']) {
-      for (const table of ['trips', 'users', 'identities', 'schema_migrations']) {
+      for (const table of ['trips', 'users', 'identities', 'schema_migrations', 'devices']) {
         const [{ ok }] = await ctx.db<{ ok: boolean }[]>`
           select has_table_privilege(${role}, ${`"${ctx.schema}".${table}`}, 'select, insert, update, delete') as ok`
         expect(ok, `${role} on ${table}`).toBe(false)
@@ -164,6 +164,7 @@ describe('002_users.sql', () => {
     expect(await runMigrations(ctx.db, ctx.schema, { authIssuer: issuer })).toEqual([
       '002_users.sql',
       '003_enable_rls.sql',
+      '004_devices.sql',
     ])
 
     const users = await ctx.db<{ id: string }[]>`select id from ${q()}.users order by id`
