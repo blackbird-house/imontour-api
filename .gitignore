@@ -14,3 +14,7 @@ coverage/
 supabase/.env
 supabase/.temp/
 supabase/.branches/
+
+# SAM local
+env.json
+.aws-sam/

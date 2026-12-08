@@ -1,36 +1,55 @@
-import type { Deps } from './app.js'
-import { createAppleRevoker, createNoopAppleRevoker } from './auth/appleRevoke.js'
-import { createNoopIdentityAdmin } from './auth/providerAdmin.js'
-import { createUserResolver } from './auth/resolver.js'
-import { createSupabaseIdentityAdmin } from './auth/supabaseAdmin.js'
-import { createVerifier } from './auth/verifier.js'
-import { createDb, type Db } from './db/client.js'
-import type { Config } from './env.js'
-import { createExportRepo } from './repo/export.js'
-import { createTripRepo } from './repo/trips.js'
-import { createUserRepo } from './repo/users.js'
-import { createFileConfigSource } from './routes/config.js'
-
 /**
- * Wires the app's dependencies from validated config. Creates the Db from
- * `config.databaseUrl` unless one is passed (tests inject their own). postgres.js
- * connects lazily, so nothing touches the network here. Runs no migrations.
+ * Composition root — the only file that imports from all layers.
+ * Instantiates every adapter and injects it into every service.
+ * No business logic here.
  */
-export function buildDeps(config: Config, db: Db = createDb(config.databaseUrl)): Deps {
+
+import { AppleTokenRevoker, NoopAppleRevoker } from './auth/AppleRevoker.js'
+import { NoopIdentityProviderAdmin } from './auth/IdentityProviderAdmin.js'
+import { JwtVerifier } from './auth/JwtVerifier.js'
+import type { AppConfig } from './env.js'
+import { FileRemoteConfigAdapter } from './infrastructure/config/FileRemoteConfigAdapter.js'
+import { createDynamoClient } from './infrastructure/dynamo/client.js'
+import { DynamoExportService } from './infrastructure/dynamo/DynamoExportService.js'
+import { DynamoHealthAdapter } from './infrastructure/dynamo/DynamoHealthAdapter.js'
+import { DynamoIdentityRepository } from './infrastructure/dynamo/DynamoIdentityRepository.js'
+import { DynamoTripRepository } from './infrastructure/dynamo/DynamoTripRepository.js'
+import { DynamoUserRepository } from './infrastructure/dynamo/DynamoUserRepository.js'
+import { TripService } from './domain/trips/TripService.js'
+import { UserService } from './domain/users/UserService.js'
+import type { AppDeps } from './application/App.js'
+
+export function buildDeps(config: AppConfig): AppDeps {
+  const db = createDynamoClient()
+  const table = config.dynamoTable
+
+  // Infrastructure adapters.
+  const tripRepo      = new DynamoTripRepository(db, table)
+  const userRepo      = new DynamoUserRepository(db, table)
+  const identityRepo  = new DynamoIdentityRepository(db, table)
+  const exportService = new DynamoExportService(db, table)
+  const health        = new DynamoHealthAdapter(db, table)
+  const remoteConfig  = new FileRemoteConfigAdapter(config.configFile)
+
+  // Auth adapters.
+  const verifier      = new JwtVerifier(config.auth)
+  const identityAdmin = new NoopIdentityProviderAdmin()
+  const appleRevoker  = config.apple ? new AppleTokenRevoker(config.apple) : new NoopAppleRevoker()
+
+  // Domain services (use cases) — receive ports, not adapters.
+  const tripService = new TripService(tripRepo)
+  const userService = new UserService(userRepo)
+
   return {
-    repo: createTripRepo(db, config.dbSchema),
-    users: createUserRepo(db, config.dbSchema),
-    verify: createVerifier(config.auth),
-    resolveUser: createUserResolver(db, config.dbSchema),
-    identityAdmin: config.identityAdmin
-      ? createSupabaseIdentityAdmin({ ...config.identityAdmin, issuer: config.auth.issuer })
-      : createNoopIdentityAdmin(),
-    appleRevoker: config.appleRevoke ? createAppleRevoker(config.appleRevoke) : createNoopAppleRevoker(),
-    remoteConfig: createFileConfigSource(config.configFile),
-    exporter: createExportRepo(db, config.dbSchema),
+    tripService,
+    userService,
+    exportService,
+    verifier,
+    identityRepo,
+    identityAdmin,
+    appleRevoker,
+    health,
+    remoteConfig,
     ...(config.adminApiKey ? { adminApiKey: config.adminApiKey } : {}),
-    pingDatabase: async () => {
-      await db`select 1`
-    },
   }
 }

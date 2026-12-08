@@ -1,0 +1,16 @@
+/**
+ * Port: data-export for operator access requests (GDPR etc.).
+ * Returns everything stored about a user, found by email.
+ */
+
+import type { Destination } from '../trips/Trip.js'
+
+export type UserExport = {
+  user: { id: string; displayName: string | null; email: string | null; locale: string | null; createdAt: string; updatedAt: string }
+  identities: { issuer: string; subject: string }[]
+  trips: { id: string; name: string | null; schemaVersion: number; revision: number; destinations: Destination[]; createdAt: string; updatedAt: string }[]
+}
+
+export interface ExportService {
+  findByEmail(email: string): Promise<UserExport[]>
+}

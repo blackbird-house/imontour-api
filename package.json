@@ -32,12 +32,14 @@
     "supabase:push": "supabase config push"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1186.0",
+    "@aws-sdk/lib-dynamodb": "^3.1186.0",
+    "@aws-sdk/util-dynamodb": "^3.996.10",
     "@hono/node-server": "^2.1.5",
     "@hono/vercel": "^1.0.1",
     "@hono/zod-openapi": "^1.6.3",
     "hono": "^4.13.13",
     "jose": "^6.2.13",
-    "postgres": "^3.4.9",
     "zod": "^4.6.7"
   },
   "devDependencies": {
