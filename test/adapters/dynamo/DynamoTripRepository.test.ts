@@ -112,6 +112,10 @@ describe('DynamoTripRepository.list paging', () => {
   it.each([
     ['one holding just {pk, sk}, as before lsi1', { pk: `USER#${USER}`, sk: 'TRIP#a' }],
     ['one for another user', { pk: 'USER#other', sk: 'TRIP#a', lsi1sk: 'TRIP#2026-01-01T00:00:00.000Z#a' }],
+    [
+      'one whose lsi1sk names another trip',
+      { pk: `USER#${USER}`, sk: 'TRIP#a', lsi1sk: 'TRIP#2026-01-01T00:00:00.000Z#b' },
+    ],
     ['one pointing outside the trips', { pk: `USER#${USER}`, sk: 'PROFILE', lsi1sk: 'FOLLOWER#x' }],
   ])('rejects %s, without reading the table', async (_name, key) => {
     await expect(repo.list(USER, { limit: 5, cursor: encodeCursor(key) })).rejects.toThrow(InvalidCursorError)

@@ -59,6 +59,7 @@ function asIndexKey(payload: Record<string, unknown>, userPk: string): IndexKey 
   const { pk, sk, lsi1sk } = payload
   if (pk !== userPk || typeof sk !== 'string' || typeof lsi1sk !== 'string') return null
   if (!sk.startsWith('TRIP#') || !lsi1sk.startsWith(tableKeys.tripLsi1Prefix())) return null
+  if (!lsi1sk.endsWith(`#${sk.slice('TRIP#'.length)}`)) return null
   return { pk, sk, lsi1sk }
 }
 
