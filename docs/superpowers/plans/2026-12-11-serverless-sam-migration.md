@@ -20,11 +20,11 @@
 | AWS account | ✅ **New AWS experience**, Free plan, $120 credits, ends 2027-06-08. Three projects (= accounts) in eu-north-1: `imontour-dev` 534918083922, `imontour-staging` 201333676512, `imontour-prod` 482089531118. CLI profiles via `aws login --profile imontour-<env>` (the default profile has no session) |
 | Guardrails | ✅ `imontour-<env>-guardrails` stacks + $0.01 budgets in all three (`scripts/aws-guardrails.sh`) |
 | Deploy plumbing | ✅ `bootstrap.yaml` deployed with the scoped roles in all three projects by `scripts/aws-bootstrap.sh <env>`; each deploy role trusts only its own trigger (dev `develop`, staging `staging`, prod `v*` tags) |
-| SAM CLI | ❌ not installed (Homebrew 7.0.11 is available) |
+| SAM CLI | ✅ 1.174.1 (Phase 0.1), with sops 3.13.3 and age 1.4.0 |
 | Docker | ✅ 29.9.1 (needed for `sam local` and DynamoDB Local) |
 | Node | ✅ 22.19.0 |
-| Type check | ❌ **100 `tsc` errors**. `f81cedc` added the hexagonal layer but left the old Hono/Supabase code (`src/app.ts`, `src/routes/*`, `src/server.ts`, `src/lifecycle.ts`, `scripts/migrate.ts`, `scripts/db-browse.ts`, `supabase/`, `db/`) and ~25 tests that import deleted modules (`src/repo/*`, `src/auth/verifier.js`, …). |
-| IaC | Terraform modules in `infra/` (deploy) **and** `template.yaml` (marked "local only"). These two disagree. This plan keeps SAM and deletes Terraform. |
+| Type check | ✅ clean since Phase 1 (was 100 `tsc` errors from the leftover Hono/Supabase code) |
+| IaC | ✅ `template.yaml` is the deployment source (Phase 2.1); the unused Terraform skeleton is in `graveyard/terraform-skeleton/` |
 
 ## Free-allowance design (the reason for each setting)
 
@@ -81,7 +81,7 @@ Phase 1 done 2026-12-11 (uncommitted): `tsc`, `eslint`, `prettier --check`, `vit
 
 ## Phase 2: `template.yaml` becomes the deployment source
 
-- [ ] **2.1** Move the unused Terraform skeleton (`infra/modules/`, `infra/envs/`) to `graveyard/terraform-skeleton/` as reference for the later Terraform move. **Keep `infra/aws/guardrails.yaml`** (deployed guardrails). Move its settings into `template.yaml`:
+- [x] **2.1** (done 2026-12-11, uncommitted; notes below the list) Move the unused Terraform skeleton (`infra/modules/`, `infra/envs/`) to `graveyard/terraform-skeleton/` as reference for the later Terraform move. **Keep `infra/aws/guardrails.yaml`** (deployed guardrails). Move its settings into `template.yaml`:
   - `Parameters`: `Stage` (`dev`|`prod`), `AppleTeamId`, …, plus SSM paths for secrets.
   - `Globals.Function`: `PermissionsBoundary` = bootstrap `FunctionBoundaryArn` output (required by the deploy role), `Runtime: nodejs22.x`, `Architectures: [arm64]`, `MemorySize: 256`, `Timeout: 10`, `Tracing: PassThrough`, env `APP_ENV`, `DYNAMODB_TABLE: !Ref Table`, `NODE_OPTIONS: --enable-source-maps`.
   - `Metadata: BuildMethod: esbuild` per function (`Target: es2022`, `Format: esm`, `OutExtension: .js=.mjs`, `Sourcemap: true`, `External: ['@aws-sdk/*']` because the runtime already has SDK v3).
@@ -90,8 +90,16 @@ Phase 1 done 2026-12-11 (uncommitted): `tsc`, `eslint`, `prettier --check`, `vit
   - `HttpApi` (if the API Gateway decision stays): `AWS::Serverless::HttpApi` with the CORS block from today's template, `Auth.Authorizers.Cognito` (JWT, issuer `https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}`, audience the client id), `DefaultAuthorizer: Cognito`, stage throttling, and an access-log group with 14-day retention.
   - Functions `TripsFunction`, `UsersFunction`, `SystemFunction` (`Auth: Authorizer: NONE` on its events), `AdminFunction` (`NONE` authorizer; it checks its own API key). Same route list as today. One `LogGroup` per function.
   - `Outputs`: API URL, UserPoolId, ClientId, Issuer, TableName.
-- [ ] **2.2** Add `samconfig.toml` with `[dev]`, `[staging]`, `[prod]`: stack `imontour-api-<stage>`, region `eu-north-1`, `profile = imontour-<env>`, `s3_bucket` and `role_arn` from that project's bootstrap outputs (CloudFormation can't act with an `aws login` session, so `--role-arn` is required), `capabilities = CAPABILITY_IAM`, `confirm_changeset = true` for staging and prod.
-- [ ] **2.3** `sam validate --lint` passes (cfn-lint). Commit.
+  Done as written, with these differences (2026-12-11):
+  - `Stage` allows `dev`, `staging`, `prod`. No `AppleTeamId` parameter: secrets and Apple settings go to SSM (below), and the permissions-boundary ARN is built from the account id instead of passed in.
+  - **Capacity** (`Mappings.StageSettings`): table + GSI1 = dev 3/3 + 2/2, staging 3/3 + 2/2, prod 10/10 + 5/5, so 5/5, 5/5 and 15/15 per env and 25/25 in total. `scripts/aws-guardrails.sh` now alarms on the table share (dev/staging 3, prod 10, was 5/15); re-run it in prod once the table exists. Table deletion protection and user-pool deletion protection are on in prod only; both are retained on stack delete everywhere.
+  - **Secrets:** CloudFormation can't put `ssm-secure` values into Lambda environment variables (only a few resource properties support it), so `{{resolve:ssm:...}}` would only work for plain Strings. Instead the users and admin functions get `SECRETS_PATH=/imontour/<stage>/` and `SSMParameterReadPolicy` on that path, and **read the SecureStrings at cold start** (Phase 3 work, see 3.4). `bootstrap.yaml`'s `FunctionBoundary` now allows `ssm:GetParameter*` on `parameter/imontour/*` (AWS-managed `aws/ssm` key: free, no KMS permission needed).
+  - **Access logs:** HTTP API access logging needs `logs:CreateLogDelivery` and related actions on `Resource: '*'`, which the CloudFormation execution role didn't have. Added as `ApiAccessLogDelivery` in `bootstrap.yaml`. **Re-run `scripts/aws-bootstrap.sh <env>` in all three projects before Phase 5.2** (free; it only changes IAM).
+  - Handlers point at `src/handlers/{trips,users,system,admin}.ts` (Phase 3.4 layout), so `sam build` fails until Phase 3; `sam validate --lint` passes now. Each function sets `LoggingConfig.LogGroup` to its own 14-day group and logs JSON (INFO; system WARN).
+  - Sign in with Apple identity provider not added yet (when the iOS app moves to Cognito).
+  - Phase 3 must also: bundle `config/remote-config.json` into the system function (esbuild only ships the bundle, so import the JSON instead of reading `CONFIG_FILE` from disk), and accept Cognito **access** tokens, which carry `client_id` instead of `aud` (the API Gateway authorizer checks `client_id` when `aud` is absent; `JwtVerifier` on the local path must do the same).
+- [x] **2.2** (done 2026-12-11, uncommitted: bucket and role read from each project's `imontour-bootstrap` outputs; also `tags`, `s3_prefix = imontour-api`, `fail_on_empty_changeset = false`, `[<env>.logs]` stack names, and `default` build (cached, parallel) and validate (`lint`) settings. CI must override `profile` in Phase 6, since it signs in with OIDC) Add `samconfig.toml` with `[dev]`, `[staging]`, `[prod]`: stack `imontour-api-<stage>`, region `eu-north-1`, `profile = imontour-<env>`, `s3_bucket` and `role_arn` from that project's bootstrap outputs (CloudFormation can't act with an `aws login` session, so `--role-arn` is required), `capabilities = CAPABILITY_IAM`, `confirm_changeset = true` for staging and prod.
+- [x] **2.3** `sam validate --lint` passes (cfn-lint) for `template.yaml` and `bootstrap.yaml`, also with `--config-env dev|staging|prod` (2026-12-11). Commit (waiting for the user's go-ahead).
 
 ## Phase 3: Replace Hono with plain Lambda handlers, and make the layers hexagonal
 

@@ -102,6 +102,17 @@ Resources:
               - xray:PutTraceSegments
               - xray:PutTelemetryRecords
             Resource: '*'
+          # Secrets (Apple, APNs, admin key) are SecureString parameters under
+          # /<ResourcePrefix>/<env>/, encrypted with the AWS-managed aws/ssm key
+          # (free; no kms permission needed). Functions read them at cold start.
+          - Sid: AppParameters
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParameters
+              - ssm:GetParametersByPath
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ResourcePrefix}/*'
 
   # Assumed by CloudFormation (sam deploy --role-arn). Holds the permissions to
   # create the app's resources, so the GitHub role itself never does.
@@ -243,6 +254,20 @@ Resources:
                 Effect: Allow
                 Action: 'logs:*'
                 Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*'
+              # HTTP API access logging (template.yaml AccessLogSettings). These
+              # actions take no resource ARN, so they need Resource '*'.
+              - Sid: ApiAccessLogDelivery
+                Effect: Allow
+                Action:
+                  - logs:CreateLogDelivery
+                  - logs:GetLogDelivery
+                  - logs:UpdateLogDelivery
+                  - logs:DeleteLogDelivery
+                  - logs:ListLogDeliveries
+                  - logs:PutResourcePolicy
+                  - logs:DescribeResourcePolicies
+                  - logs:DescribeLogGroups
+                Resource: '*'
               # Every function role must carry FunctionBoundary, so a deploy can
               # never create a role that does more than the app's own work.
               - Sid: FunctionRolesBounded

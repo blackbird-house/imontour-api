@@ -1,213 +1,427 @@
-# SAM template for LOCAL TESTING ONLY.
-# This file is NOT used for deployment — Terraform owns that.
-# It mirrors the 3-Lambda domain split in infra/modules/lambda/main.tf.
+# imontour-api: the whole app stack (SAM). One stack per project:
+#   imontour-api-dev (project imontour-dev), imontour-api-staging, imontour-api-prod.
+# Deployed with `sam deploy --config-env <stage>` (samconfig.toml) as the
+# CloudFormation execution role from bootstrap.yaml. Nothing here is created by hand.
 #
-# Usage:
-#   npm run build:lambda          # compile TS + produce dist/lambda.zip
-#   sam local start-api           # starts API on http://localhost:3000
-#   sam local invoke TripsFunction --event events/list-trips.json
-#
-# Install SAM CLI (macOS):
-#   brew install aws/tap/aws-sam-cli
-#
-# Environment variables for local testing are in env.json (gitignored).
-# Copy env.json.example to env.json and fill in your values.
+# Free-allowance design: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md
+# ("Free-allowance design"). The short version, per resource, is in the comments below.
 
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
+Description: imontour API (HTTP API + Lambda + DynamoDB + Cognito)
 
-Description: Imontour API — local SAM testing
+Parameters:
+  Stage:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Environment. Each one lives in its own project (AWS account).
+
+Mappings:
+  # DynamoDB: the Always Free tier is 25 RCU + 25 WCU of PROVISIONED capacity
+  # (on-demand is not free). Until we know whether that is per project or shared
+  # by the three projects, the three tables (GSI1 included) add up to 25/25:
+  # dev 5/5, staging 5/5, prod 15/15. scripts/aws-guardrails.sh alarms on the
+  # table share (TableRead/TableWrite), so keep the two in step.
+  # API Gateway: stage throttling (requests per second, burst) so a runaway
+  # client can't eat the $10/month cap.
+  StageSettings:
+    dev:
+      TableRead: 3
+      TableWrite: 3
+      IndexRead: 2
+      IndexWrite: 2
+      ThrottleRate: 10
+      ThrottleBurst: 20
+      Protected: 'false'
+    staging:
+      TableRead: 3
+      TableWrite: 3
+      IndexRead: 2
+      IndexWrite: 2
+      ThrottleRate: 10
+      ThrottleBurst: 20
+      Protected: 'false'
+    prod:
+      TableRead: 10
+      TableWrite: 10
+      IndexRead: 5
+      IndexWrite: 5
+      ThrottleRate: 50
+      ThrottleBurst: 100
+      Protected: 'true'
+
+Conditions:
+  IsProtected: !Equals [!FindInMap [StageSettings, !Ref Stage, Protected], 'true']
 
 Globals:
   Function:
+    # bootstrap.yaml's CloudFormation role only creates function roles that carry
+    # this boundary (DynamoDB on imontour-* tables, logs, traces, imontour SSM
+    # parameters). SAM names the roles <stack>-<Function>Role-<id>, which matches
+    # the role's imontour-api-* scope.
+    PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/imontour-api-function-boundary'
+    # Lambda Always Free: 1M requests + 400,000 GB-s a month. arm64 is ~20% cheaper
+    # per GB-s; 256 MB gives ~1.6M free seconds. No provisioned concurrency.
     Runtime: nodejs22.x
+    Architectures: [arm64]
     MemorySize: 256
-    Timeout: 29
-    CodeUri: dist/staging/ # the unpacked staging dir produced by build-lambda.ts
+    Timeout: 10
+    Tracing: PassThrough
+    CodeUri: .
+    LoggingConfig:
+      LogFormat: JSON
+      ApplicationLogLevel: INFO
+      SystemLogLevel: WARN
     Environment:
       Variables:
-        APP_ENV: dev
+        APP_ENV: !Ref Stage
+        DYNAMODB_TABLE: !Ref Table
+        AUTH_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+        AUTH_AUDIENCE: !Ref UserPoolClient
+        AUTH_JWKS_URL: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}/.well-known/jwks.json'
         NODE_OPTIONS: --enable-source-maps
-        CONFIG_FILE: config/remote-config.json
-        # These are overridden per-function from env.json when running locally.
-        DYNAMODB_TABLE: !Ref DynamoTableName
-        AUTH_ISSUER: !Ref AuthIssuer
-        AUTH_AUDIENCE: !Ref AuthAudience
-        AUTH_JWKS_URL: !Ref AuthJwksUrl
-
-Parameters:
-  DynamoTableName:
-    Type: String
-    Default: imontour-dev
-    Description: >
-      DynamoDB table name. For local testing, point this at a real dev table
-      or run DynamoDB Local (see README).
-
-  AuthIssuer:
-    Type: String
-    Description: >
-      Cognito issuer URL, e.g.
-      https://cognito-idp.eu-north-1.amazonaws.com/<pool-id>
-
-  AuthAudience:
-    Type: String
-    Description: Cognito app client id.
-
-  AuthJwksUrl:
-    Type: String
-    Description: >
-      Cognito JWKS URL, e.g.
-      https://cognito-idp.eu-north-1.amazonaws.com/<pool-id>/.well-known/jwks.json
+    Tags:
+      app: imontour
+      env: !Ref Stage
 
 Resources:
-  # ── Trips domain ────────────────────────────────────────────────────────────
-  TripsFunction:
-    Type: AWS::Serverless::Function
+  # ── Data ──────────────────────────────────────────────────────────────────
+  # Single table. Retained if the stack is deleted or the table replaced, so a
+  # bad deploy can't lose data. No point-in-time recovery or backups (not free).
+  # Encryption at rest uses the AWS-owned key (free, the default).
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      FunctionName: imontour-local-trips
-      Handler: api/trips.handler
-      Description: Trips domain — CRUD for trip documents
-      Events:
-        ListTrips:
-          Type: HttpApi
-          Properties:
-            Path: /v1/trips
-            Method: GET
-            ApiId: !Ref ImontourApi
-        CreateTrip:
-          Type: HttpApi
-          Properties:
-            Path: /v1/trips
-            Method: POST
-            ApiId: !Ref ImontourApi
-        GetTrip:
-          Type: HttpApi
-          Properties:
-            Path: /v1/trips/{id}
-            Method: GET
-            ApiId: !Ref ImontourApi
-        ReplaceTrip:
-          Type: HttpApi
-          Properties:
-            Path: /v1/trips/{id}
-            Method: PUT
-            ApiId: !Ref ImontourApi
-        RenameTrip:
-          Type: HttpApi
-          Properties:
-            Path: /v1/trips/{id}
-            Method: PATCH
-            ApiId: !Ref ImontourApi
-        DeleteTrip:
-          Type: HttpApi
-          Properties:
-            Path: /v1/trips/{id}
-            Method: DELETE
-            ApiId: !Ref ImontourApi
+      TableName: !Sub 'imontour-${Stage}'
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !FindInMap [StageSettings, !Ref Stage, TableRead]
+        WriteCapacityUnits: !FindInMap [StageSettings, !Ref Stage, TableWrite]
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+        - { AttributeName: gsi1pk, AttributeType: S }
+        - { AttributeName: gsi1sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        # Identity lookup: issuer + subject -> userId. Keys only.
+        - IndexName: GSI1
+          KeySchema:
+            - { AttributeName: gsi1pk, KeyType: HASH }
+            - { AttributeName: gsi1sk, KeyType: RANGE }
+          Projection:
+            ProjectionType: KEYS_ONLY
+          ProvisionedThroughput:
+            ReadCapacityUnits: !FindInMap [StageSettings, !Ref Stage, IndexRead]
+            WriteCapacityUnits: !FindInMap [StageSettings, !Ref Stage, IndexWrite]
+      DeletionProtectionEnabled: !If [IsProtected, true, false]
+      Tags:
+        - { Key: app, Value: imontour }
+        - { Key: env, Value: !Ref Stage }
 
-  # ── Users domain ────────────────────────────────────────────────────────────
-  UsersFunction:
-    Type: AWS::Serverless::Function
+  # ── Sign-in ───────────────────────────────────────────────────────────────
+  # Cognito Lite tier: 10,000 monthly active users free. Default email sender
+  # (no SES), no SMS. Retained like the table: deleting it would lock every user out.
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      FunctionName: imontour-local-users
-      Handler: api/users.handler
-      Description: Users & devices domain
-      Events:
-        GetMe:
-          Type: HttpApi
-          Properties:
-            Path: /v1/me
-            Method: GET
-            ApiId: !Ref ImontourApi
-        UpdateMe:
-          Type: HttpApi
-          Properties:
-            Path: /v1/me
-            Method: PATCH
-            ApiId: !Ref ImontourApi
-        DeleteMe:
-          Type: HttpApi
-          Properties:
-            Path: /v1/me
-            Method: DELETE
-            ApiId: !Ref ImontourApi
-        PutDevice:
-          Type: HttpApi
-          Properties:
-            Path: /v1/me/devices/{installId}
-            Method: PUT
-            ApiId: !Ref ImontourApi
-        DeleteDevice:
-          Type: HttpApi
-          Properties:
-            Path: /v1/me/devices/{installId}
-            Method: DELETE
-            ApiId: !Ref ImontourApi
-        TestDevicePush:
-          Type: HttpApi
-          Properties:
-            Path: /v1/me/devices/{installId}/test
-            Method: POST
-            ApiId: !Ref ImontourApi
+      UserPoolName: !Sub 'imontour-${Stage}'
+      UserPoolTier: LITE
+      UsernameAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes: [email]
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Mutable: true
+          Required: true
+          StringAttributeConstraints:
+            MinLength: '1'
+            MaxLength: '320'
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          RequireUppercase: true
+          TemporaryPasswordValidityDays: 7
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - { Name: verified_email, Priority: 1 }
+      EmailConfiguration:
+        EmailSendingAccount: COGNITO_DEFAULT
+      DeletionProtection: !If [IsProtected, ACTIVE, INACTIVE]
+      # bootstrap.yaml only lets CloudFormation create and manage pools tagged
+      # app=imontour. Do not remove or change this tag.
+      UserPoolTags:
+        app: imontour
+        env: !Ref Stage
+      # Sign in with Apple (an AWS::Cognito::UserPoolIdentityProvider) is added
+      # when the iOS app moves to Cognito.
 
-  # ── System (public) ─────────────────────────────────────────────────────────
-  SystemFunction:
-    Type: AWS::Serverless::Function
+  # The iOS app: a public client (no secret), SRP sign-in and refresh tokens.
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
     Properties:
-      FunctionName: imontour-local-system
-      Handler: api/system.handler
-      Description: Health check and remote config — public, no auth
-      Events:
-        GetHealth:
-          Type: HttpApi
-          Properties:
-            Path: /v1/health
-            Method: GET
-            ApiId: !Ref ImontourApi
-        GetConfig:
-          Type: HttpApi
-          Properties:
-            Path: /v1/config
-            Method: GET
-            ApiId: !Ref ImontourApi
+      ClientName: !Sub 'imontour-${Stage}-ios'
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
 
-  # ── HTTP API (SAM local only) ────────────────────────────────────────────────
-  # SAM local does NOT enforce the JWT authorizer — tokens are accepted as-is.
-  # To test auth rejection locally, use the Hono dev server (npm run dev) with
-  # AUTH_LOCAL_KEY_FILE instead.
-  ImontourApi:
+  # ── HTTP API ──────────────────────────────────────────────────────────────
+  # HTTP API (decided 2026-12-11, over Function URLs and REST): ~$1 per million
+  # calls after the Free plan credits, inside the $10/month cap. Cognito JWT
+  # authorizer on every route by default, so a request without a valid token is
+  # rejected (401) before any Lambda runs. Public routes opt out with
+  # `Auth: { Authorizer: NONE }`.
+  HttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      StageName: $default
+      Name: !Sub 'imontour-${Stage}-api'
+      FailOnWarnings: true
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+              audience:
+                - !Ref UserPoolClient
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !FindInMap [StageSettings, !Ref Stage, ThrottleRate]
+        ThrottlingBurstLimit: !FindInMap [StageSettings, !Ref Stage, ThrottleBurst]
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogs.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","time":"$context.requestTime","routeKey":"$context.routeKey","status":"$context.status","latencyMs":"$context.responseLatency","integrationError":"$context.integrationErrorMessage","authorizerError":"$context.authorizer.error"}'
       CorsConfiguration:
-        AllowOrigins:
-          - '*'
-        AllowMethods:
-          - GET
-          - POST
-          - PUT
-          - PATCH
-          - DELETE
-          - OPTIONS
+        AllowOrigins: ['*']
+        AllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
         AllowHeaders:
           - Authorization
           - Content-Type
           - If-Match
           - If-None-Match
           - X-Apple-Authorization-Code
-        ExposeHeaders:
-          - ETag
-          - Location
-          - Cache-Control
+          - X-Request-Id
+        ExposeHeaders: [ETag, Location, Cache-Control]
         MaxAge: 300
+      Tags:
+        app: imontour
+        env: !Ref Stage
+
+  # CloudWatch Logs Always Free: 5 GB a month. 14 days is enough to debug and
+  # keeps storage small.
+  ApiAccessLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/apigateway/imontour-${Stage}-api'
+      RetentionInDays: 14
+
+  # ── Functions: one per domain ─────────────────────────────────────────────
+  # API Gateway puts the route in event.routeKey (e.g. "GET /v1/trips/{id}"), and
+  # each handler picks its code from a table of route keys, so there is no
+  # router. Handlers live in src/handlers/ (written in Phase 3); esbuild bundles
+  # each one into a single ESM file. @aws-sdk/* stays external: the Node 22
+  # runtime already has SDK v3.
+  TripsFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Target: es2022
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        External:
+          - '@aws-sdk/*'
+        EntryPoints:
+          - src/handlers/trips.ts
+    Properties:
+      FunctionName: !Sub 'imontour-${Stage}-trips'
+      Description: Trips (list, create, get, replace, rename, delete)
+      Handler: src/handlers/trips.handler
+      LoggingConfig:
+        LogGroup: !Ref TripsLogs
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+      Events:
+        ListTrips: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /v1/trips } }
+        CreateTrip: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /v1/trips } }
+        GetTrip: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: '/v1/trips/{id}' } }
+        ReplaceTrip: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: '/v1/trips/{id}' } }
+        RenameTrip: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: PATCH, Path: '/v1/trips/{id}' } }
+        DeleteTrip: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: '/v1/trips/{id}' } }
+
+  UsersFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Target: es2022
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        External:
+          - '@aws-sdk/*'
+        EntryPoints:
+          - src/handlers/users.ts
+    Properties:
+      FunctionName: !Sub 'imontour-${Stage}-users'
+      Description: Signed-in user (me) and their devices
+      Handler: src/handlers/users.handler
+      LoggingConfig:
+        LogGroup: !Ref UsersLogs
+      Environment:
+        Variables:
+          # Apple and APNs keys are SecureString parameters under this path
+          # (written by scripts/aws-secrets.sh, Phase 5.1). CloudFormation can't
+          # put SecureStrings into environment variables, so the function reads
+          # them at cold start.
+          SECRETS_PATH: !Sub '/imontour/${Stage}/'
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/*' }
+      Events:
+        GetMe: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /v1/me } }
+        UpdateMe: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: PATCH, Path: /v1/me } }
+        DeleteMe: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: /v1/me } }
+        PutDevice:
+          { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: '/v1/me/devices/{installId}' } }
+        DeleteDevice:
+          { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: '/v1/me/devices/{installId}' } }
+        TestDevicePush:
+          { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: '/v1/me/devices/{installId}/test' } }
+
+  # Public: no token needed. Health does a DescribeTable; config is bundled.
+  SystemFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Target: es2022
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        External:
+          - '@aws-sdk/*'
+        EntryPoints:
+          - src/handlers/system.ts
+    Properties:
+      FunctionName: !Sub 'imontour-${Stage}-system'
+      Description: Health check and remote config (public)
+      Handler: src/handlers/system.handler
+      LoggingConfig:
+        LogGroup: !Ref SystemLogs
+      Policies:
+        # Public function: the health check only describes the table, so it
+        # gets no access to the data itself.
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:DescribeTable
+              Resource: !GetAtt Table.Arn
+      Events:
+        GetHealth:
+          {
+            Type: HttpApi,
+            Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /v1/health, Auth: { Authorizer: NONE } },
+          }
+        GetConfig:
+          {
+            Type: HttpApi,
+            Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /v1/config, Auth: { Authorizer: NONE } },
+          }
+
+  # Operator-only data export. Not behind Cognito: it checks its own API key
+  # (SecureString <SECRETS_PATH>admin-api-key) and answers 404 when none is set.
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Target: es2022
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        External:
+          - '@aws-sdk/*'
+        EntryPoints:
+          - src/handlers/admin.ts
+    Properties:
+      FunctionName: !Sub 'imontour-${Stage}-admin'
+      Description: Operator data export (own API key)
+      Handler: src/handlers/admin.handler
+      LoggingConfig:
+        LogGroup: !Ref AdminLogs
+      Environment:
+        Variables:
+          SECRETS_PATH: !Sub '/imontour/${Stage}/'
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref Table }
+        - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/*' }
+      Events:
+        Export:
+          {
+            Type: HttpApi,
+            Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /v1/admin/export, Auth: { Authorizer: NONE } },
+          }
+
+  # One log group per function, 14-day retention (CloudWatch free tier: 5 GB).
+  TripsLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/imontour-${Stage}-trips'
+      RetentionInDays: 14
+  UsersLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/imontour-${Stage}-users'
+      RetentionInDays: 14
+  SystemLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/imontour-${Stage}-system'
+      RetentionInDays: 14
+  AdminLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/imontour-${Stage}-admin'
+      RetentionInDays: 14
 
 Outputs:
-  ApiEndpoint:
-    Description: SAM local API endpoint
-    Value: http://localhost:3000
-  TripsFunction:
-    Value: !GetAtt TripsFunction.Arn
-  UsersFunction:
-    Value: !GetAtt UsersFunction.Arn
-  SystemFunction:
-    Value: !GetAtt SystemFunction.Arn
+  ApiUrl:
+    Description: Base URL of the API (append /v1/...)
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: App client id for the iOS app (also the JWT audience)
+    Value: !Ref UserPoolClient
+  Issuer:
+    Description: Token issuer the API accepts
+    Value: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+  TableName:
+    Value: !Ref Table
