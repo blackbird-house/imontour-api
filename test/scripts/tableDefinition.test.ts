@@ -19,11 +19,25 @@ describe('tableDefinitionFromTemplate', () => {
     expect(def.AttributeDefinitions).toEqual([
       { AttributeName: 'pk', AttributeType: 'S' },
       { AttributeName: 'sk', AttributeType: 'S' },
+      { AttributeName: 'lsi1sk', AttributeType: 'S' },
     ])
   })
 
-  it('has no secondary indexes while the template has none', () => {
+  it('has no global secondary index', () => {
     expect(def.GlobalSecondaryIndexes).toBeUndefined()
+  })
+
+  it('carries the local secondary index lsi1 from the template, keys only', () => {
+    expect(def.LocalSecondaryIndexes).toEqual([
+      {
+        IndexName: 'lsi1',
+        KeySchema: [
+          { AttributeName: 'pk', KeyType: 'HASH' },
+          { AttributeName: 'lsi1sk', KeyType: 'RANGE' },
+        ],
+        Projection: { ProjectionType: 'KEYS_ONLY' },
+      },
+    ])
   })
 
   it('uses on-demand billing locally (DynamoDB Local ignores capacity) and carries no CloudFormation-only fields', () => {

@@ -8,6 +8,11 @@
  * way two Lambda invocations would. Every command is recorded in `sent` so tests can assert how
  * the table was read. A Query on GSI1 is answered from the base items (strongly consistent, which
  * the real index is not), so tests that still go through it show the bug, not a missing feature.
+ *
+ * A Query on the local index `lsi1` is answered like DynamoDB does: only items that set `lsi1sk`
+ * are in it, they come back in `lsi1sk` order (ties by `sk`), newest-first when ScanIndexForward is
+ * false, and only as keys (pk, sk, lsi1sk: the index is KEYS_ONLY). Its LastEvaluatedKey and
+ * ExclusiveStartKey carry those three keys.
  */
 
 import { BatchWriteItemCommand } from '@aws-sdk/client-dynamodb'
@@ -72,6 +77,7 @@ export class FakeDynamo {
     if (command instanceof QueryCommand) {
       const values = input.ExpressionAttributeValues as Record<string, string>
       let items: Item[]
+      if (input.IndexName === 'lsi1') return this.queryLsi1(input, values)
       if (input.IndexName === 'GSI1' && input.KeyConditionExpression === 'gsi1pk = :pk AND gsi1sk = :sk') {
         items = this.all().filter((i) => i.gsi1pk === values[':pk'] && i.gsi1sk === values[':sk'])
       } else if (!input.IndexName && input.KeyConditionExpression === 'pk = :pk') {
@@ -124,6 +130,35 @@ export class FakeDynamo {
       return { UnprocessedItems: {} }
     }
     throw new Error(`FakeDynamo: unsupported command ${command.constructor.name}`)
+  }
+
+  /** Query on the KEYS_ONLY local index lsi1 (pk, lsi1sk); sk breaks ties, as the base key does in a real index. */
+  private queryLsi1(input: Record<string, unknown>, values: Record<string, string>) {
+    const expression = input.KeyConditionExpression
+    const prefixed = expression === 'pk = :pk AND begins_with(lsi1sk, :prefix)'
+    if (!prefixed && expression !== 'pk = :pk') throw new Error('FakeDynamo: unsupported lsi1 query')
+    type Entry = { pk: string; sk: string; lsi1sk: string }
+    const order = (a: Entry, b: Entry) => a.lsi1sk.localeCompare(b.lsi1sk) || a.sk.localeCompare(b.sk)
+    let entries: Entry[] = this.all()
+      .filter((i) => i.pk === values[':pk'] && typeof i.lsi1sk === 'string')
+      .filter((i) => !prefixed || (i.lsi1sk as string).startsWith(values[':prefix']!))
+      .map((i) => ({ pk: i.pk, sk: i.sk, lsi1sk: i.lsi1sk as string }))
+      .sort(order)
+    if (input.ScanIndexForward === false) entries.reverse()
+    const start = input.ExclusiveStartKey as Entry | undefined
+    if (start) {
+      const sign = input.ScanIndexForward === false ? -1 : 1
+      entries = entries.filter((e) => order(e, start) * sign > 0)
+    }
+    const caps = [input.Limit as number | undefined, this.options.maxItemsPerRead, this.pageSize].filter(
+      (n) => n !== undefined,
+    )
+    const cap = caps.length ? Math.min(...caps) : undefined
+    if (cap !== undefined && entries.length >= cap) {
+      const read = entries.slice(0, cap)
+      return { Items: read, LastEvaluatedKey: { ...read[read.length - 1]! } }
+    }
+    return { Items: entries }
   }
 
   private paged(items: Item[], startKey: Key | undefined) {

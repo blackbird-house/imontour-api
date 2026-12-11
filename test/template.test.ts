@@ -65,3 +65,21 @@ describe('template.yaml: native sign-in', () => {
     expect(res.Table!.Properties.TimeToLiveSpecification).toEqual({ AttributeName: 'expiresAt', Enabled: true })
   })
 })
+
+describe('template.yaml: table indexes (ADR 0002)', () => {
+  it('has exactly one local secondary index, lsi1 on (pk, lsi1sk), keys only, and no global one', () => {
+    const props = res.Table!.Properties
+    expect(props.GlobalSecondaryIndexes).toBeUndefined()
+    expect(props.LocalSecondaryIndexes).toEqual([
+      {
+        IndexName: 'lsi1',
+        KeySchema: [
+          { AttributeName: 'pk', KeyType: 'HASH' },
+          { AttributeName: 'lsi1sk', KeyType: 'RANGE' },
+        ],
+        Projection: { ProjectionType: 'KEYS_ONLY' },
+      },
+    ])
+    expect(props.AttributeDefinitions).toContainEqual({ AttributeName: 'lsi1sk', AttributeType: 'S' })
+  })
+})

@@ -12,8 +12,12 @@
  *   pk=USEDTOKEN#<sha256>  sk=USED              → a provider ID token already used to sign in; written
  *                                                 with attribute_not_exists(pk), removed by TTL (expiresAt)
  *
- * Identities are resolved with a strongly consistent GetItem on the IDENTITY#…/OWNER item. No code
- * reads GSI1 (gsi1pk, gsi1sk) any more.
+ * Local secondary index lsi1 (pk, lsi1sk), KEYS_ONLY, for ordered lists inside a partition (ADR 0002).
+ * An item appears in it only when it sets lsi1sk:
+ *   lsi1sk=TRIP#<updatedAt ISO, ms, UTC>#<tripId>  → trips newest first (serverless/4.8)
+ *
+ * Identities are resolved with a strongly consistent GetItem on the IDENTITY#…/OWNER item. There is
+ * no global secondary index (GSI1 is gone).
  */
 
 import { DynamoDBClient, type DynamoDBClientConfig } from '@aws-sdk/client-dynamodb'
