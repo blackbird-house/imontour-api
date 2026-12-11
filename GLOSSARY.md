@@ -13,6 +13,8 @@ The shared language of this project, used in code, tests, docs and commit messag
 | Install id        | The app-generated id of one installation on one device, stable until the app is deleted.                                                                                               |
 | Tick              | The scheduled run of the push function every 15 minutes that reschedules marked users, sends due reminders and continues announcements.                                                |
 | Reminder ledger   | One row per reminder the server owes a device (device, trip, destination, kind, date), with its state, so each is sent at most once and an edited trip replaces its pending reminders. |
+| Due pointer       | An index item that lists a pending reminder under the hour it is due, so the tick reads only what is due.                                                                              |
+| Reschedule mark   | A note that a user's trips or devices changed, so the next tick recomputes that user's reminders.                                                                                      |
 | Announcement      | A message the team sends to every device that opted in, optionally filtered; never carries trip content.                                                                               |
 | Expected revision | The revision a client last read and now writes over (sent as `If-Match`). A write whose expected revision is not the stored one is refused as stale.                                   |
 | Use case          | One thing the API does for a caller (create a trip, delete an account), in `src/application/<area>/`. It applies the rules and calls ports.                                            |

@@ -8,7 +8,7 @@ Each decision gives the reason and the option we rejected. **Owner** marks a ste
 
 ## Cost summary
 
-Every piece is inside an AWS free tier at our expected usage, so **the added cost is $0 a month in each environment**. Prices are for eu-north-1, checked 2026-12-11. Each environment is its own AWS project (account), so each gets its own free tier.
+Every piece is inside an AWS free tier at our expected usage, so **the added cost is $0 a month in each environment**. Prices are for eu-north-1, checked 2026-12-11. Each environment is its own AWS project (account). Whether the free tier is per project or shared by the three is not confirmed (see the note in `template.yaml`), and the answer is $0 either way: three environments together use about 9,000 Scheduler invocations and 2,300 GB-s of Lambda a month.
 
 | Piece | Usage per environment per month | Free tier | Cost |
 |---|---|---|---|
@@ -38,9 +38,10 @@ The one thing that would cost money is outgrowing the provisioned capacity, whic
 
 - `template.yaml`: the function, its log group (14 days), the schedule, and Scheduler's role. Scheduler's role is allowed only `lambda:InvokeFunction` on the tick function.
 - `bootstrap.yaml`, which the owner redeploys in each project:
-  - the CloudFormation role may manage `scheduler:*Schedule` on `imontour-api-*` schedules;
-  - it may pass `imontour-api-*` roles to `scheduler.amazonaws.com` (today only `lambda.amazonaws.com`);
-  - the function boundary allows `lambda:InvokeFunction` on `imontour-api-*` functions, or Scheduler's role gets its own small boundary.
+  - the CloudFormation role gets `scheduler:CreateSchedule`, `UpdateSchedule`, `DeleteSchedule`, `GetSchedule` and `TagResource` on `imontour-api-*` schedules;
+  - a new `iam:PassRole` statement for `imontour-api-*` roles with `iam:PassedToService: scheduler.amazonaws.com` (the existing one is conditioned on `lambda.amazonaws.com`);
+  - Scheduler's role is created like the function roles, so it must carry the function boundary (`iam:CreateRole` requires it); the boundary therefore gains `lambda:InvokeFunction` on `imontour-api-*` functions. Declare the role in the template with that boundary rather than letting SAM's `ScheduleV2` event create one without it.
+- **Check first, in dev:** the projects are on the new AWS experience's Free plan (checked 2026-12-11 on dev: `FREE`, `ACTIVE`). Amazon EventBridge is on its list of Free plan services, but the list does not name Scheduler separately. If the managed SCP refuses `scheduler:*`, use an EventBridge rule with the same cron expression and a Lambda permission instead: also $0, and no extra role.
 - `scripts/aws-guardrails.sh`: an alarm on tick errors next to the existing ones.
 
 None of this adds spend.
@@ -49,37 +50,39 @@ None of this adds spend.
 
 **Decision: reminders are computed when something changes, stored as ledger rows in the user's partition, and indexed by due hour, so the tick only reads what is due.**
 
-Items (single table, no secondary index; `expiresAt` is the table's existing TTL attribute):
+Items (single table, no secondary index; `expiresAt` is the table's existing TTL attribute, a Number in epoch seconds, as `DynamoUsedTokenStore` writes it):
 
 | Item | Key | Holds |
 |---|---|---|
 | Ledger row | `pk=USER#<userId>`, `sk=REMINDER#<reminderId>` | installId, tripId, destinationId, kind, local date, `dueAt` (UTC), state `pending` / `sending` / `sent` / `skipped`, `expiresAt` = due + 30 days |
-| Due pointer | `pk=DUE#<UTC date and hour of dueAt>`, `sk=<dueAt>#<userId>#<reminderId>` | nothing else; written and deleted in the same transaction as its pending ledger row |
+| Due pointer | `pk=DUE#<UTC date and hour of dueAt>`, `sk=<dueAt>#<userId>#<reminderId>` | nothing else; written and deleted in the same transaction as its pending ledger row; `expiresAt` = due + 1 day, so a pointer can never outlive its window |
 | Reschedule mark | `pk=RESCHEDULE`, `sk=USER#<userId>` | when it was marked; `expiresAt` 7 days as a safety net |
 
 - **`reminderId`** is a hash of (installId, tripId, destinationId, kind, local date), the key the app asked for. It is also the `apns-collapse-id`, so if a send were ever repeated the phone would replace the notification instead of showing it twice.
 - **Marking for rescheduling.** A trip create, replace, rename or delete, a device upsert that changes the token, time zone, owner or preferences, a device delete and an install moving between accounts (both users) each write a reschedule mark in the same request, at 1 WCU. The request does no scheduling work, so the app's calls stay as fast as today, and a crash between the change and the reschedule loses nothing: the mark stays until the tick handles it.
 - **Rescheduling a user** (tick step 1): one `Query` of the user's partition returns the trips, the devices and the ledger rows together. The tick computes the wanted set of pending reminders and diffs it with the stored one:
-  - it adds missing rows with `attribute_not_exists`, so a row already `sent` is never recreated;
-  - it deletes pending rows that are no longer wanted, with their due pointers;
+  - it adds missing rows with `attribute_not_exists`, so a row already `sent`, `sending` or `skipped` is never recreated;
+  - it moves a row whose id is still wanted but whose `dueAt` changed (a new time zone keeps the local date, so the id stays the same): it updates `dueAt` and replaces the due pointer, in one transaction, on condition that the row is still `pending`;
+  - it deletes rows that are no longer wanted, with their due pointers, on condition that they are still `pending`, so it never removes a row a tick has just claimed;
   - it deletes the mark only if it was not marked again meanwhile, using a condition on the mark's time.
 
   So editing a trip's dates replaces its pending reminder instead of adding one.
 - **Sending** (tick step 2): it queries the due pointers for the last 3 hours (4 partitions), and for each one:
-  1. It claims the ledger row with a conditional update from `pending` to `sending`, with a 5-minute lease. If two ticks ever overlap, only one wins.
+  1. It claims the ledger row with a conditional update from `pending` to `sending`, with a 5-minute lease. If two ticks ever overlap, only one wins. A pointer whose ledger row is missing (the account was deleted) is deleted and skipped.
   2. It re-reads the device and the trip, and skips the reminder (state `skipped`) when any of these holds: the device is gone or no longer this user's; it has no token; `tripReminders` is off; the trip is gone; the reminder is more than 3 hours late; or the fresh-local-schedule rule applies (decision 4).
   3. Otherwise it sends with `apns-expiration` = due + 3 hours.
   4. On `delivered` it marks the row `sent` and deletes the due pointer.
   5. On `token_invalid` it removes the device (as stage 1 does) and marks the row `skipped`.
   6. On `failed` it puts the row back to `pending` for the next tick, until the 3-hour window closes.
-- **"Exactly once" in practice.** The claim makes it at most once per ledger row. A crash after the claim and before the APNs call loses that one reminder, which beats sending it twice. A crash after the APNs call and before `sent` leaves a lease, which runs out and leads to one resend: the collapse id makes the phone replace the first one. Nothing on our side can make an external HTTP call exactly once; this is the closest we get.
+- **"Exactly once" in practice.** A row whose lease ran out (the tick died after claiming it) is claimed again by a later tick, inside the 3-hour window. So a crash between the APNs call and marking it `sent` can lead to one resend, and the collapse id makes the phone replace the first notification rather than show two. A crash before the APNs call just sends it on the next tick. Nothing on our side can make an external HTTP call exactly once; per ledger row this gives one notification on the phone, which is what the app asked for.
 - **What is computed** (the app's rules, unchanged):
   - **Which trips:** anchored trips with future dates, meaning destinations whose timing has a real `startDay` (not a placeholder).
   - **Trip starts:** 09:00 in the device's time zone, `tripStartLeadDays` before the first destination's start day; none when the lead is 0.
   - **Leaving soon:** 18:00 local on the evening before each transition day. We take a transition day to be the start day of each destination after the first. The reply asks the app to confirm this.
   - **No reminder for a time already past** when it is computed.
+  - **Daylight saving:** 09:00 and 18:00 never fall in a DST gap or overlap in any current zone (changes happen at night), but if a zone ever moves one there, the earlier instant is used for an overlap and the time just after the gap for a gap, as `Temporal` does by default.
   - **Horizon:** reminders are computed for the whole future of the trip. A trip has at most 200 destinations and a user at most 20 devices, so a user's ledger stays small.
-- **Capacity.** A reschedule that changes nothing costs one `Query` (a few RCU). A reminder costs about 7 WCU over its life: the transactional add of two items (transactions cost double), the claim, marking it `sent` and deleting its pointer. At half the write capacity for 45 seconds, that is about 15 reminders per tick in dev and staging and about 50 in prod, which is far above our expected volume (tens of users). If a busy 09:00 ever needs more, the tick carries the rest to the next quarter hour, still inside the 3-hour window.
+- **Capacity.** A reschedule reads the user's whole partition, and trips are full documents (up to 200 destinations), so a user with many large trips costs tens of RCU. The reschedule paces its reads to the same half-capacity budget as the writes, and the trips read only the attributes it needs (`ProjectionExpression` on the destinations' ids and timing), so a heavy user can take more than one tick, never more than the capacity. A reminder costs about 7 WCU over its life: the transactional add of two items (transactions cost double), the claim, marking it `sent` and deleting its pointer. At half the write capacity for 45 seconds, that is about 15 reminders per tick in dev and staging and about 50 in prod, which is far above our expected volume (tens of users). If a busy 09:00 ever needs more, the tick carries the rest to the next quarter hour, still inside the 3-hour window, so a reminder is usually sent within 15 minutes of its time but can be later on a busy morning.
 - **Rejected.** Computing reminders on every tick for every user: a `Scan` of the whole table every 15 minutes, which grows with the table and would eat the provisioned reads. Rescheduling inside the API request: slower trip saves, and a lost reschedule if the request dies after the trip write. A global secondary index on due time: costs part of the 25/25 free capacity, and we dropped `GSI1` in [#34](https://github.com/blackbird-house/imontour-api/pull/34) to keep it all for the table.
 
 ## 3. Question 1: all anchored future trips, or only the last-opened one
@@ -107,7 +110,7 @@ Items (single table, no secondary index; `expiresAt` is the table's existing TTL
 - **Who receives it.** Devices with `announcements` true and a token that pass the filters. They are found without a `Scan`: a device upsert keeps an **announcement audience** item (`pk=AUDIENCE#ANNOUNCEMENTS`, `sk=<installId>`, with userId, platform, appVersion, locale and the device's `expiresAt`) in the same transaction, present only while `announcements` is true. The tick queries that one partition.
 - **Sending.** The announcement is stored (`pk=ANNOUNCEMENT`, `sk=<sendAt>#<id>`) and the tick sends it in paced batches. A cursor on the item says where it got to, so it can span several ticks. A conditional ledger row per (announcement, install), with a 30-day TTL, means it goes once per device even if a tick is retried. Payload: literal `title` and `body` in the device's locale (English otherwise), `kind: "announcement"`, no ids, no trip content.
 - **Rate limit:** one announcement per environment per 24 hours, enforced with a conditional write. A second one is `429` with `Retry-After`. A dry run is always allowed.
-- **Account deletion** also removes the user's audience items, so their locale and app version don't outlive the account.
+- **Account deletion** also removes the user's audience items, so their locale and app version don't outlive the account. Its due pointers hold only ids and expire within a day; the tick deletes any it meets with no ledger row.
 - **Rejected.** A local script with AWS credentials: it would need a person's AWS access to the table, and the admin route already has the key pattern and the export precedent. A `Scan` of all devices per announcement: it grows with the table.
 
 ## 6. Question 3: time-zone drift between app launches
@@ -148,5 +151,7 @@ Items (single table, no secondary index; `expiresAt` is the table's existing TTL
 
 - `push/7`: builds the tick, the ledger and the reschedule marks as above. Its infra waits for the owner's approval (decision 1).
 - `push/8`: is now the TTL and the read filters. It no longer depends on the scheduler.
+
+**Why no ADR.** None of these choices is hard to reverse: the tick is one schedule, and the due pointers are plain items that a secondary index could replace later by backfilling it from the ledger rows. The decisions live here and in the tasks.
 - `push/9`: builds the admin route and the audience items, and sends on the tick from `push/7`.
 - `push/10`: unchanged in scope, without Vercel.
