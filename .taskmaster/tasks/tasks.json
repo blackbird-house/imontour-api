@@ -540,7 +540,7 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "pending",
             "dependencies": [],
-            "testStrategy": "Tests written with the change; merge gate checks pass."
+            "testStrategy": "Fake APIGatewayProxyEventV2 events: 400, 415, 413, 422 naming the field, 404 on unknown routeKey, domain errors map to today's codes, x-request-id echoed; authorizer claims path and the APP_ENV=local fallback."
           },
           {
             "id": 2,
@@ -549,7 +549,7 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "pending",
             "dependencies": [],
-            "testStrategy": "Tests written with the change; merge gate checks pass."
+            "testStrategy": "Fake client returning UnprocessedItems: everything deleted in the end; a client that never succeeds makes remove throw."
           },
           {
             "id": 3,
@@ -558,16 +558,16 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "pending",
             "dependencies": [],
-            "testStrategy": "Tests written with the change; merge gate checks pass."
+            "testStrategy": "Fake client: 5 trips, page size 2 gives 2+2+1 with every id once; a page truncated at 1 MB still returns a cursor."
           },
           {
             "id": 4,
             "title": "Admin export reads every page",
-            "description": "3.13 without a new GSI: read a user's data with Query on pk = USER#<id> following LastEvaluatedKey; the email lookup scan follows every page. Fake-client tests with several pages. A GSI for the email lookup is subtask 8's question.",
+            "description": "3.13 without a new GSI: read a user's data with Query on pk = USER#<id> following LastEvaluatedKey; the email lookup scan follows every page. Fake-client tests with several pages. A GSI for the email lookup is deferred (subtask 9).",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "pending",
             "dependencies": [],
-            "testStrategy": "Tests written with the change; merge gate checks pass."
+            "testStrategy": "Fake client with several pages: a user with more than one page of items is exported whole; two users with the same email are both found."
           },
           {
             "id": 5,
@@ -576,7 +576,7 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "pending",
             "dependencies": [2, 3, 4],
-            "testStrategy": "Tests written with the change; merge gate checks pass."
+            "testStrategy": "Behaviour unchanged: the existing suite stays green; use-case unit tests need no AWS."
           },
           {
             "id": 6,
@@ -585,7 +585,7 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "pending",
             "dependencies": [1, 5],
-            "testStrategy": "Tests written with the change; merge gate checks pass."
+            "testStrategy": "Handler tests per route with in-memory repositories; npm run openapi:check shows no diff apart from the issuer; the route contract test matches template.yaml."
           },
           {
             "id": 7,
@@ -594,7 +594,7 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "pending",
             "dependencies": [6],
-            "testStrategy": "Tests written with the change; merge gate checks pass."
+            "testStrategy": "The architecture test fails on a wrong import; grep -r hono src test scripts is empty."
           },
           {
             "id": 8,
@@ -603,7 +603,16 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "deferred",
             "dependencies": [],
-            "testStrategy": "Tests written with the change; merge gate checks pass."
+            "testStrategy": "Updating an old trip puts it first on page 1."
+          },
+          {
+            "id": 9,
+            "title": "Admin export finds users by email without a scan (needs a GSI)",
+            "description": "3.13 second half: a GSI keyed on the normalized email of PROFILE items, so the export stops scanning the table. Changes template.yaml and provisioned capacity. Deferred: the owner decides the GSI and its capacity within the $10/month cap.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "deferred",
+            "dependencies": [],
+            "testStrategy": "Two users with the same email are both found with a Query on the GSI."
           }
         ]
       },
