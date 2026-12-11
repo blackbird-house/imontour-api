@@ -19,7 +19,9 @@ Everything there applies here. This file only adds what is specific to this repo
   - `npm run format:check`
   - `npm run openapi:check`, `npm run collection:check` and `npm run legal:check`
 
-  CI runs the same checks on every PR.
+  CI runs these on every PR, and also `npm test`.
+
+  The gate also needs an independent review by a different agent, with nothing blocking.
 
 - **Full suite, once per epic:** `npm test` (vitest; needs no database or Docker today). From Phase 4 of the serverless migration, runs that use DynamoDB Local go under `scripts/resource-lock.sh run --owner <tag>/<id> --`. `npm run test:api` (black-box against a deployed environment) is the acceptance suite: run it only when the user asks.
 - **Stop list additions:**
@@ -27,7 +29,7 @@ Everything there applies here. This file only adds what is specific to this repo
   - anything that could push spend toward the $10/month cap (see below)
   - `secrets/` and SSM parameters
   - the published contract: `openapi.yaml` changes that break a client
-  - the legal pages' content (`legal/`)
+  - the legal pages' content (`docs/legal/`)
 - **Epic PR evidence:** example requests and responses (curl or the Bruno collection) against dev or a local run, or "nothing visible" for internal work.
 
 ### Overrides of the agreement in this repo
