@@ -194,7 +194,7 @@
         "testStrategy": "npx vitest run test/repo/devices.test.ts test/db/migrate.test.ts (tests written first, listed in the plan).",
         "priority": "medium",
         "dependencies": [],
-        "status": "pending",
+        "status": "in-progress",
         "subtasks": []
       },
       {
@@ -486,6 +486,92 @@
       "created": "2026-12-05T00:00:00.000Z",
       "updated": "2026-12-05T00:00:00.000Z",
       "description": "Profiles and follow, with one handle shared with chat, from the app team's request: docs/api/follow-requirements.md in blackbird-house/imontour (origin/develop). Each task designs its part of the API."
+    }
+  },
+  "serverless": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Account and tooling",
+        "description": "Install SAM CLI, sops and age; finish the $10/month cap in the budgets.",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 0 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. 0.1 install tools (ask first). 0.2 is done. 0.3: CLAUDE.md already says $10/month; still to do: make scripts/aws-guardrails.sh take the budget amount (dev $2, staging $2, prod $6, 80% actual and 100% forecast alerts, keep a $0.50 early warning), re-run it for all three projects, update README and docs/aws-account-setup.md.",
+        "testStrategy": "sam --version; aws budgets describe-budgets per profile shows the new limits and notifications.",
+        "priority": "high",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 2,
+        "title": "Clean baseline: tsc and vitest green",
+        "description": "Delete the dead Hono/Supabase/Postgres code and its tests, drop their deps and scripts.",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 1 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Keep a list of behaviours the deleted tests covered (ETag, cursor, body limit, 412/428, cascade delete) for Phase 3. Also remove the Supabase MCP entry if no longer used.",
+        "testStrategy": "npx tsc --noEmit and npm run lint are clean; npx vitest run passes.",
+        "priority": "high",
+        "dependencies": [1],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 3,
+        "title": "template.yaml becomes the deployment source",
+        "description": "SAM template with HTTP API, Cognito, provisioned DynamoDB, functions, log groups; samconfig.toml per env.",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 2 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Move the unused Terraform skeleton to graveyard/terraform-skeleton, keep infra/aws/guardrails.yaml. Every function role carries the bootstrap FunctionBoundaryArn; Cognito pool tagged app=imontour; deploys use the bootstrap artifacts bucket and imontour-cfn-execution role.",
+        "testStrategy": "sam validate --lint passes.",
+        "priority": "high",
+        "dependencies": [2],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 4,
+        "title": "Phase 3: Plain Lambda handlers and hexagonal layers",
+        "description": "HTTP kit, auth from authorizer claims, routes per domain, OpenAPI from zod-to-openapi with an empty diff. Also restructure into domain / application (use cases + ports) / adapters / handlers, move rules into the domain, add an architecture test, and fix the two trip-list bugs (pagination skips one trip per page; list not newest-first across pages); also fix the admin export (scans without paging) and account deletion (ignores DynamoDB UnprocessedItems).",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Test-first. Route contract test between template.yaml, operations.ts and handlers. Remove hono deps at the end.\n\nAdded 2026-12-11 after the Phase 1 architecture review: plan items 3.7-3.12 (layers, rules into domain and use cases, no HTTP/DynamoDB terms in the domain, one composition root, architecture test, trip-list bug fixes). Decide with the user whether devices are wired or DynamoDeviceRepository is deleted.\n\nAdded 2026-12-11 after the merge of develop (#31): plan items 3.13 (admin export reads by Query with paging, finds users by email without a full scan) and 3.14 (account deletion retries UnprocessedItems with backoff and fails if items remain).",
+        "testStrategy": "npx vitest run; npm run openapi:check shows no diff apart from the issuer. Architecture test passes; use-case unit tests need no AWS; list pagination returns every trip exactly once, newest first. A multi-page user is exported whole; account deletion with throttled batch writes still deletes everything or fails loudly.",
+        "priority": "high",
+        "dependencies": [3],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 5,
+        "title": "Local development on DynamoDB Local",
+        "description": "docker-compose with DynamoDB Local, table init, env.json, npm scripts for local, build, deploy and logs.",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 4 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so.",
+        "testStrategy": "Adapter tests run against DynamoDB Local; npm run local serves the API.",
+        "priority": "medium",
+        "dependencies": [4],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 6,
+        "title": "Deploy dev and verify",
+        "description": "Secrets via SOPS + age pushed to SSM by script, deploy dev, run the contract suite against it, check costs by CLI.",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 5 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Nothing set up in the console.",
+        "testStrategy": "test/api/contract.test.ts passes against the dev URL with a Cognito test user; 401 comes from API Gateway.",
+        "priority": "high",
+        "dependencies": [5],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 7,
+        "title": "CI and docs",
+        "description": "GitHub Actions checks and per-branch deploys through OIDC; README, backlog and Task Master updated.",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 6 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. dev = develop, staging = staging, prod = v* tags (the bootstrap roles already trust only these).",
+        "testStrategy": "CI green on a pull request; README describes the new setup.",
+        "priority": "medium",
+        "dependencies": [6],
+        "status": "pending",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2026-12-11T00:00:00.000Z",
+      "updated": "2026-12-11T00:00:00.000Z",
+      "description": "Serverless migration to AWS (SAM/CloudFormation, API Gateway HTTP API, DynamoDB, Cognito, $10/month cap). One task per phase of docs/superpowers/plans/2026-12-11-serverless-sam-migration.md. Terraform comes later."
     }
   }
 }

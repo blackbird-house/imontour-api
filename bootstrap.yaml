@@ -1,0 +1,381 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  imontour-api bootstrap (deploy once per account, by hand): GitHub Actions OIDC
+  provider, the role GitHub assumes to run `sam deploy`, the CloudFormation
+  execution role that creates the app's resources, and the SAM artifacts bucket.
+  No long-lived access keys anywhere.
+
+Parameters:
+  ResourcePrefix:
+    Type: String
+    Default: imontour
+    Description: Name prefix of the app's Lambda functions, tables and IAM roles.
+  ArtifactRetentionDays:
+    Type: Number
+    Default: 30
+  DeploySubjects:
+    Type: CommaDelimitedList
+    Description: >-
+      GitHub OIDC subjects allowed to assume the deploy role in THIS account,
+      e.g. repo:<owner>/<repo>:ref:refs/heads/develop. One environment per
+      account, so each lists only its own trigger: dev = the develop branch,
+      staging = the staging branch, prod = v* tags. If a workflow job uses a
+      GitHub environment, its subject is repo:<repo>:environment:<name>.
+
+Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-artifacts
+            Status: Enabled
+            ExpirationInDays: !Ref ArtifactRetentionDays
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  ArtifactsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactsBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt ArtifactsBucket.Arn
+              - !Sub '${ArtifactsBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # Permissions boundary for every Lambda role the app stacks create. The
+  # functions only use DynamoDB (plus logs and traces). Set it in template.yaml
+  # with Globals.Function.PermissionsBoundary (output FunctionBoundaryArn).
+  FunctionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${ResourcePrefix}-api-function-boundary'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AppTables
+            Effect: Allow
+            Action: 'dynamodb:*'
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ResourcePrefix}-*'
+              - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ResourcePrefix}-*/index/*'
+          - Sid: Logs
+            Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*'
+          - Sid: Tracing
+            Effect: Allow
+            Action:
+              - xray:PutTraceSegments
+              - xray:PutTelemetryRecords
+            Resource: '*'
+
+  # Assumed by CloudFormation (sam deploy --role-arn). Holds the permissions to
+  # create the app's resources, so the GitHub role itself never does.
+  CloudFormationExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ResourcePrefix}-cfn-execution'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: app-resources
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: Lambda
+                Effect: Allow
+                Action: 'lambda:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-*'
+              - Sid: LambdaUnscoped
+                Effect: Allow
+                Action:
+                  - lambda:GetAccountSettings
+                  - lambda:ListFunctions
+                Resource: '*'
+              - Sid: DynamoDB
+                Effect: Allow
+                Action: 'dynamodb:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ResourcePrefix}-*'
+              # HTTP APIs only (AWS::Serverless::HttpApi lives under /apis). No
+              # REST APIs, custom domains, VPC links, API keys or the
+              # account-level settings. Each environment is its own project
+              # (AWS account), so the only HTTP APIs here are this app's.
+              - Sid: HttpApis
+                Effect: Allow
+                Action:
+                  - apigateway:GET
+                  - apigateway:POST
+                  - apigateway:PUT
+                  - apigateway:PATCH
+                  - apigateway:DELETE
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*'
+              # Belt and braces: never touch account settings or custom domains,
+              # even if the allow above is widened later.
+              - Sid: DenyApiGatewayAccountAndDomains
+                Effect: Deny
+                Action: 'apigateway:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/account'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*'
+              # A user pool can only be created carrying the tag app=<ResourcePrefix>
+              # (UserPoolTags in template.yaml), and only pools carrying that tag
+              # can be managed. Management actions only: no Admin* user-data calls.
+              - Sid: CognitoCreateTaggedPool
+                Effect: Allow
+                Action: cognito-idp:CreateUserPool
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+                    aws:RequestTag/app: !Ref ResourcePrefix
+              - Sid: CognitoManageTaggedPools
+                Effect: Allow
+                Action:
+                  - cognito-idp:DescribeUserPool
+                  - cognito-idp:UpdateUserPool
+                  - cognito-idp:DeleteUserPool
+                  - cognito-idp:CreateUserPoolClient
+                  - cognito-idp:DescribeUserPoolClient
+                  - cognito-idp:UpdateUserPoolClient
+                  - cognito-idp:DeleteUserPoolClient
+                  - cognito-idp:ListUserPoolClients
+                  - cognito-idp:CreateUserPoolDomain
+                  - cognito-idp:UpdateUserPoolDomain
+                  - cognito-idp:DeleteUserPoolDomain
+                  - cognito-idp:GetUserPoolMfaConfig
+                  - cognito-idp:SetUserPoolMfaConfig
+                  - cognito-idp:AddCustomAttributes
+                  - cognito-idp:CreateGroup
+                  - cognito-idp:GetGroup
+                  - cognito-idp:UpdateGroup
+                  - cognito-idp:DeleteGroup
+                  - cognito-idp:CreateIdentityProvider
+                  - cognito-idp:DescribeIdentityProvider
+                  - cognito-idp:UpdateIdentityProvider
+                  - cognito-idp:DeleteIdentityProvider
+                  - cognito-idp:CreateResourceServer
+                  - cognito-idp:DescribeResourceServer
+                  - cognito-idp:UpdateResourceServer
+                  - cognito-idp:DeleteResourceServer
+                  - cognito-idp:GetUICustomization
+                  - cognito-idp:SetUICustomization
+                  - cognito-idp:GetLogDeliveryConfiguration
+                  - cognito-idp:SetLogDeliveryConfiguration
+                  - cognito-idp:TagResource
+                  - cognito-idp:UntagResource
+                  - cognito-idp:ListTagsForResource
+                Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/app: !Ref ResourcePrefix
+              # Takes a domain name, not a pool, so it cannot be tag-scoped. Read only.
+              - Sid: CognitoReadDomains
+                Effect: Allow
+                Action: cognito-idp:DescribeUserPoolDomain
+                Resource: '*'
+              # The app tag is what scopes the two statements above: it may not
+              # be removed or changed.
+              - Sid: KeepCognitoAppTag
+                Effect: Deny
+                Action: cognito-idp:UntagResource
+                Resource: '*'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:TagKeys: app
+              - Sid: NoForeignCognitoAppTag
+                Effect: Deny
+                Action: cognito-idp:TagResource
+                Resource: '*'
+                Condition:
+                  'Null':
+                    aws:RequestTag/app: 'false'
+                  StringNotEquals:
+                    aws:RequestTag/app: !Ref ResourcePrefix
+              - Sid: Logs
+                Effect: Allow
+                Action: 'logs:*'
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*'
+              # Every function role must carry FunctionBoundary, so a deploy can
+              # never create a role that does more than the app's own work.
+              - Sid: FunctionRolesBounded
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref FunctionBoundary
+              - Sid: FunctionRolesManagedPolicies
+                Effect: Allow
+                Action: iam:AttachRolePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref FunctionBoundary
+                  ArnEquals:
+                    iam:PolicyARN:
+                      - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+                      - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess'
+              - Sid: FunctionRolesManage
+                Effect: Allow
+                Action:
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:UpdateRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+              - Sid: FunctionRolesPassToLambda
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: lambda.amazonaws.com
+              - Sid: KeepBoundary
+                Effect: Deny
+                Action:
+                  - iam:DeleteRolePermissionsBoundary
+                  - iam:PutRolePermissionsBoundary
+                  - iam:CreatePolicyVersion
+                  - iam:DeletePolicy
+                  - iam:SetDefaultPolicyVersion
+                Resource: '*'
+              - Sid: ReadArtifacts
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${ArtifactsBucket.Arn}/*'
+
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ResourcePrefix}-github-deploy'
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                # Only this environment's trigger may deploy (see DeploySubjects).
+                token.actions.githubusercontent.com:sub: !Ref DeploySubjects
+      Policies:
+        - PolicyName: sam-deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: Stacks
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:ListStackResources
+                  - cloudformation:GetTemplate
+                  - cloudformation:GetTemplateSummary
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ResourcePrefix}-api-*/*'
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31'
+              - Sid: Validate
+                Effect: Allow
+                Action: cloudformation:ValidateTemplate
+                Resource: '*'
+              - Sid: PassExecutionRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt CloudFormationExecutionRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: cloudformation.amazonaws.com
+              - Sid: Artifacts
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource:
+                  - !GetAtt ArtifactsBucket.Arn
+                  - !Sub '${ArtifactsBucket.Arn}/*'
+
+Outputs:
+  GitHubDeployRoleArn:
+    Description: role-to-assume for aws-actions/configure-aws-credentials
+    Value: !GetAtt GitHubDeployRole.Arn
+  CloudFormationExecutionRoleArn:
+    Description: role_arn for samconfig.toml (sam deploy --role-arn)
+    Value: !GetAtt CloudFormationExecutionRole.Arn
+  FunctionBoundaryArn:
+    Description: PermissionsBoundary for every function in template.yaml (Globals.Function)
+    Value: !Ref FunctionBoundary
+  ArtifactsBucketName:
+    Description: s3_bucket for samconfig.toml (replaces resolve_s3)
+    Value: !Ref ArtifactsBucket
+  RequiredUserPoolTag:
+    Description: Tag every Cognito user pool in template.yaml with this (UserPoolTags), or the deploy is denied
+    Value: !Sub 'app=${ResourcePrefix}'

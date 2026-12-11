@@ -39,7 +39,7 @@ describe('OpenAPI document', () => {
     expect(doc.info.title).toBe('Imontour API')
     expect(doc.info.version).toBe(JSON.parse(readFileSync('package.json', 'utf8')).version)
     expect(doc.info.description).toMatch(/If-Match/)
-    expect(doc.info.description).toMatch(/Supabase/)
+    expect(doc.info.description).toMatch(/identity provider/)
     expect(doc.servers).toEqual([{ url: '/', description: 'Same origin' }])
   })
 

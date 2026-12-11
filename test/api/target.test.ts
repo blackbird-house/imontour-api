@@ -4,7 +4,7 @@ import { assertSafeRemoteUrl, resolveRemoteTarget } from './target.js'
 const base = { API_BASE_URL: 'https://api.example.test', API_TEST_TOKEN: 't', API_TEST_ALLOW_REMOTE: '1' }
 
 describe('resolveRemoteTarget', () => {
-  it('is local mode when nothing is set', () => {
+  it('is null (suite skipped) when nothing is set', () => {
     expect(resolveRemoteTarget({})).toBeNull()
     expect(resolveRemoteTarget({ API_BASE_URL: ' ', API_TEST_TOKEN: '' })).toBeNull()
   })

@@ -2,15 +2,15 @@
 
 What is left after the first deployed version, written down on 2026-10-23 so we can go through it together. Nothing here blocks local work. "Why it matters" is the reason to do it; "When" says what it waits for.
 
-Status of the API today: all seven trip/profile/config operations are built, deployed to one Vercel environment (Production target, `APP_ENV=dev`, `DB_SCHEMA=dev`, staging Supabase project) and the black-box contract suite passes against it. See [README](../README.md) for how it runs.
+Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (DynamoDB, Cognito, Lambda) per the [serverless migration plan](superpowers/plans/2026-12-11-serverless-sam-migration.md). Vercel deploys are stopped and Supabase is no longer used by the code; nothing is deployed on AWS yet. Rows below that were about Vercel are revisited in Phase 6 of the plan. See [README](../README.md) for how it runs.
 
 ## 1. Before real users (decide early, costly to change later)
 
 | # | Item | Why it matters | When |
 |---|---|---|---|
 | 1 | **Custom API domain** (e.g. `api.<yourdomain>`) instead of `imontour-api.vercel.app` | The iOS app will hard-code the base URL. Changing it later means an app release and a period where old apps break. A custom domain also lets us move hosts without touching the app. | Before the first TestFlight build. A custom domain on Vercel is allowed on Hobby. |
-| 2 | **Sign in with Apple actually configured in Supabase** (Services ID, team ID, key, redirect URL) | Without it no real user can sign in, and every authenticated route returns 401. Not verified yet. | Before the first TestFlight build |
-| 3 | **Revoke the Apple token on account deletion** | Apple requires that deleting an account in the app also revokes the user's Sign in with Apple token. Supabase does not do it, so the API now does: `DELETE /v1/me` takes `X-Apple-Authorization-Code` and revokes through Apple's REST API (see README). **To finish:** set the four `APPLE_*` variables, make the iOS app send the header, and verify with a real account that the app disappears from the user's Apple Account settings. | Before App Store submission |
+| 2 | **Sign in with Apple configured on the Cognito user pool** (Services ID, team ID, key, redirect URL; in `template.yaml`, plan Phase 2) | Without it no real user can sign in, and every authenticated route returns 401. Not verified yet. | Before the first TestFlight build |
+| 3 | **Revoke the Apple token on account deletion** | Apple requires that deleting an account in the app also revokes the user's Sign in with Apple token. The identity provider does not do it, so the API does: `DELETE /v1/me` takes `X-Apple-Authorization-Code` and revokes through Apple's REST API (see README). **To finish:** set the four `APPLE_*` variables, make the iOS app send the header, and verify with a real account that the app disappears from the user's Apple Account settings. | Before App Store submission |
 | 4 | **Real data must not live in the `dev` schema** | Today the only environment is `dev` in the staging project. Whatever users create there would have to be migrated into the prod project at launch. | Create the prod project and cut over before users arrive. Needs Pro. |
 | 5 | **Per-user limits** (max trips per user, max total size) | A trip is capped at 1 MB and 200 destinations, but one user can create unlimited trips. That is a cheap way to fill the database. | Before public release |
 | 6 | **Trip document `schemaVersion` upgrade plan** | The server accepts only `schemaVersion: 1` and rejects `2` with 422. When the app needs v2, server and app must roll out in a safe order, and old app versions must keep working. | Before the first change to the trip document |
@@ -20,13 +20,13 @@ Status of the API today: all seven trip/profile/config operations are built, dep
 
 | # | Item | Why it matters | When |
 |---|---|---|---|
-| 8 | **Prod Supabase project + staging/prod variable sets in Vercel** | The README describes dev, staging and prod; only one environment exists. | Pro upgrade |
+| 8 | ~~**Prod Supabase project + staging/prod variable sets in Vercel**~~ | Obsolete: dev, staging and prod are separate AWS projects, configured from `template.yaml` and SSM (plan Phases 2 and 5). | |
 | 9 | **Vercel Function Region next to the database** (`dub1` or `lhr1`) | The function runs in `iad1` (US East) and the database is in `eu-west-1`: about 0.45 s per database call instead of about 0.1 s. | Pro upgrade |
 | 10 | **Database backups and point-in-time recovery** | Without them an accidental delete or bad migration is unrecoverable. | Pro upgrade |
 | 11 | **Error tracking, log retention and alerts** | Nothing tells us the API is failing; we find out from users. Vendor choice is deferred (see the platform audit). Unexpected 500s now log `request <id>:` plus the error, so a tracker can be wired to that one place (`errorHandler`). | Before release |
 | 12 | ~~**Health endpoint + uptime monitor**~~ | Done: `GET /v1/health` (database check, 200/503). Still to do: create the uptime monitor itself once the custom domain is final. | Monitor: before release |
 | 13 | **Rate limiting / abuse protection** | None today. Vercel firewall rules and spend caps are the usual answer. Without a cap a loop or an attacker can run up a bill. | Before public release; likely needs Pro |
-| 14 | **Release housekeeping**: rotate the service-role key that was pasted in a chat, delete `.local/api-test-token`, upgrade Vercel and Supabase to Pro | Deliberately postponed until first release. | Release prep |
+| 14 | **Release housekeeping**: delete `.local/api-test-token`, delete the retired Supabase project (which also retires the service-role key that was pasted in a chat) | Deliberately postponed until first release. | Release prep |
 | 15 | **Automate or gate migrations** | Migrations are run by hand before a deploy that needs them. Forgetting one means 500s in production. A CI gate ("migrations for this change were applied") or a documented release checklist would close it. | Before the second schema change |
 | 16 | **Migration rollback plan** | Migrations are forward-only. We should know, per migration, how to back out. | With #15 |
 
@@ -35,8 +35,8 @@ Status of the API today: all seven trip/profile/config operations are built, dep
 | # | Item | Why it matters |
 |---|---|---|
 | 17 | **Dependency updates and `npm audit` in CI** (Dependabot or Renovate) | The API is internet-facing; known-vulnerable packages should surface automatically. |
-| 18 | **Verify the database certificate** (`ssl: 'require'` encrypts but does not check the chain) | Needs Supabase's CA bundle. Protects against a man-in-the-middle between Vercel and the database. |
-| 19 | **Pool size under serverless concurrency** | Each function instance opens up to 5 connections (`max: 5`); many instances at once could exhaust the Supabase pooler's limit. Likely fine at small scale; revisit with load. |
+| 18 | ~~**Verify the database certificate**~~ | Obsolete: DynamoDB is reached over the AWS SDK's HTTPS with certificate checks. |
+| 19 | ~~**Pool size under serverless concurrency**~~ | Obsolete: DynamoDB has no connection pool. Its limit is provisioned capacity (plan, risk 3). |
 | 20 | ~~**Request IDs in logs**~~ | Done: `X-Request-Id` on every response; 500 log lines quote it. Ordinary request logging stays Vercel's. |
 | 21 | **Scheduled run of the black-box suite** against the deployed API | A cheap synthetic check: it already exists and passes. Needs a dedicated test user and token handling. |
 | 22 | ~~**Swap `hono/vercel` for `@hono/vercel`**~~ | Done: `api/index.ts` imports `handle` from `@hono/vercel`. Check the first deploy answers `/v1/config`. |

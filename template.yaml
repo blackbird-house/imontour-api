@@ -1,0 +1,213 @@
+# SAM template for LOCAL TESTING ONLY.
+# This file is NOT used for deployment — Terraform owns that.
+# It mirrors the 3-Lambda domain split in infra/modules/lambda/main.tf.
+#
+# Usage:
+#   npm run build:lambda          # compile TS + produce dist/lambda.zip
+#   sam local start-api           # starts API on http://localhost:3000
+#   sam local invoke TripsFunction --event events/list-trips.json
+#
+# Install SAM CLI (macOS):
+#   brew install aws/tap/aws-sam-cli
+#
+# Environment variables for local testing are in env.json (gitignored).
+# Copy env.json.example to env.json and fill in your values.
+
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Description: Imontour API — local SAM testing
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    MemorySize: 256
+    Timeout: 29
+    CodeUri: dist/staging/ # the unpacked staging dir produced by build-lambda.ts
+    Environment:
+      Variables:
+        APP_ENV: dev
+        NODE_OPTIONS: --enable-source-maps
+        CONFIG_FILE: config/remote-config.json
+        # These are overridden per-function from env.json when running locally.
+        DYNAMODB_TABLE: !Ref DynamoTableName
+        AUTH_ISSUER: !Ref AuthIssuer
+        AUTH_AUDIENCE: !Ref AuthAudience
+        AUTH_JWKS_URL: !Ref AuthJwksUrl
+
+Parameters:
+  DynamoTableName:
+    Type: String
+    Default: imontour-dev
+    Description: >
+      DynamoDB table name. For local testing, point this at a real dev table
+      or run DynamoDB Local (see README).
+
+  AuthIssuer:
+    Type: String
+    Description: >
+      Cognito issuer URL, e.g.
+      https://cognito-idp.eu-north-1.amazonaws.com/<pool-id>
+
+  AuthAudience:
+    Type: String
+    Description: Cognito app client id.
+
+  AuthJwksUrl:
+    Type: String
+    Description: >
+      Cognito JWKS URL, e.g.
+      https://cognito-idp.eu-north-1.amazonaws.com/<pool-id>/.well-known/jwks.json
+
+Resources:
+  # ── Trips domain ────────────────────────────────────────────────────────────
+  TripsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: imontour-local-trips
+      Handler: api/trips.handler
+      Description: Trips domain — CRUD for trip documents
+      Events:
+        ListTrips:
+          Type: HttpApi
+          Properties:
+            Path: /v1/trips
+            Method: GET
+            ApiId: !Ref ImontourApi
+        CreateTrip:
+          Type: HttpApi
+          Properties:
+            Path: /v1/trips
+            Method: POST
+            ApiId: !Ref ImontourApi
+        GetTrip:
+          Type: HttpApi
+          Properties:
+            Path: /v1/trips/{id}
+            Method: GET
+            ApiId: !Ref ImontourApi
+        ReplaceTrip:
+          Type: HttpApi
+          Properties:
+            Path: /v1/trips/{id}
+            Method: PUT
+            ApiId: !Ref ImontourApi
+        RenameTrip:
+          Type: HttpApi
+          Properties:
+            Path: /v1/trips/{id}
+            Method: PATCH
+            ApiId: !Ref ImontourApi
+        DeleteTrip:
+          Type: HttpApi
+          Properties:
+            Path: /v1/trips/{id}
+            Method: DELETE
+            ApiId: !Ref ImontourApi
+
+  # ── Users domain ────────────────────────────────────────────────────────────
+  UsersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: imontour-local-users
+      Handler: api/users.handler
+      Description: Users & devices domain
+      Events:
+        GetMe:
+          Type: HttpApi
+          Properties:
+            Path: /v1/me
+            Method: GET
+            ApiId: !Ref ImontourApi
+        UpdateMe:
+          Type: HttpApi
+          Properties:
+            Path: /v1/me
+            Method: PATCH
+            ApiId: !Ref ImontourApi
+        DeleteMe:
+          Type: HttpApi
+          Properties:
+            Path: /v1/me
+            Method: DELETE
+            ApiId: !Ref ImontourApi
+        PutDevice:
+          Type: HttpApi
+          Properties:
+            Path: /v1/me/devices/{installId}
+            Method: PUT
+            ApiId: !Ref ImontourApi
+        DeleteDevice:
+          Type: HttpApi
+          Properties:
+            Path: /v1/me/devices/{installId}
+            Method: DELETE
+            ApiId: !Ref ImontourApi
+        TestDevicePush:
+          Type: HttpApi
+          Properties:
+            Path: /v1/me/devices/{installId}/test
+            Method: POST
+            ApiId: !Ref ImontourApi
+
+  # ── System (public) ─────────────────────────────────────────────────────────
+  SystemFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: imontour-local-system
+      Handler: api/system.handler
+      Description: Health check and remote config — public, no auth
+      Events:
+        GetHealth:
+          Type: HttpApi
+          Properties:
+            Path: /v1/health
+            Method: GET
+            ApiId: !Ref ImontourApi
+        GetConfig:
+          Type: HttpApi
+          Properties:
+            Path: /v1/config
+            Method: GET
+            ApiId: !Ref ImontourApi
+
+  # ── HTTP API (SAM local only) ────────────────────────────────────────────────
+  # SAM local does NOT enforce the JWT authorizer — tokens are accepted as-is.
+  # To test auth rejection locally, use the Hono dev server (npm run dev) with
+  # AUTH_LOCAL_KEY_FILE instead.
+  ImontourApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - If-Match
+          - If-None-Match
+          - X-Apple-Authorization-Code
+        ExposeHeaders:
+          - ETag
+          - Location
+          - Cache-Control
+        MaxAge: 300
+
+Outputs:
+  ApiEndpoint:
+    Description: SAM local API endpoint
+    Value: http://localhost:3000
+  TripsFunction:
+    Value: !GetAtt TripsFunction.Arn
+  UsersFunction:
+    Value: !GetAtt UsersFunction.Arn
+  SystemFunction:
+    Value: !GetAtt SystemFunction.Arn

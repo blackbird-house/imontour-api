@@ -1,0 +1,86 @@
+/**
+ * Application factory — creates the Hono app from injected dependencies.
+ * No I/O here; just wiring.
+ */
+
+import { OpenAPIHono } from '@hono/zod-openapi'
+import { bodyLimit } from 'hono/body-limit'
+import { logger } from 'hono/logger'
+import { requestId } from 'hono/request-id'
+import type { AppleRevoker } from '../auth/AppleRevoker.js'
+import type { IdentityProviderAdmin } from '../auth/IdentityProviderAdmin.js'
+import type { IdentityVerifier } from '../auth/IdentityVerifier.js'
+import type { RemoteConfigPort } from '../domain/config/RemoteConfigPort.js'
+import type { HealthPort } from '../domain/health/HealthPort.js'
+import type { IdentityRepository } from '../domain/users/IdentityRepository.js'
+import type { TripService } from '../domain/trips/TripService.js'
+import type { UserService } from '../domain/users/UserService.js'
+import type { ExportService } from '../domain/users/ExportService.js'
+import type { DeviceRepository } from '../domain/devices/DeviceRepository.js'
+import { errorHandler, payloadTooLarge } from './http/errors.js'
+import { validationHook } from './http/validation.js'
+import { bearerAuthMiddleware, type AuthVariables } from './middleware/auth.js'
+import { adminRoutes } from './routes/admin.js'
+import { configRoute } from './routes/config.js'
+import { registerDeviceRoutes, type PushDeps } from './routes/devices.js'
+import { healthRoute } from './routes/health.js'
+import { registerMeRoutes } from './routes/me.js'
+import { registerTripRoutes } from './routes/trips.js'
+
+export const MAX_BODY_BYTES = 1024 * 1024
+
+export type AppDeps = {
+  tripService: TripService
+  userService: UserService
+  exportService: ExportService
+  verifier: IdentityVerifier
+  identityRepo: IdentityRepository
+  identityAdmin: IdentityProviderAdmin
+  appleRevoker: AppleRevoker
+  health: HealthPort
+  remoteConfig: RemoteConfigPort
+  devices: DeviceRepository
+  push: PushDeps
+  adminApiKey?: string
+}
+
+export function createApp(
+  deps: AppDeps,
+  opts: { requestLog?: boolean } = {},
+): OpenAPIHono<{ Variables: AuthVariables }> {
+  const app = new OpenAPIHono<{ Variables: AuthVariables }>({ defaultHook: validationHook })
+  app.use(requestId())
+  if (opts.requestLog) app.use(logger())
+  app.onError(errorHandler)
+  app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found' } }, 404))
+
+  app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
+    type: 'http',
+    scheme: 'bearer',
+    bearerFormat: 'JWT',
+  })
+
+  const auth = bearerAuthMiddleware(deps.verifier, deps.identityRepo)
+  const limitBody = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: () => {
+      throw payloadTooLarge()
+    },
+  })
+
+  app.use('/v1/trips/*', auth)
+  app.use('/v1/me*', auth)
+  app.on(['POST', 'PUT', 'PATCH'], '/v1/trips/*', limitBody)
+  app.on(['POST', 'PUT', 'PATCH'], '/v1/me', limitBody)
+  app.on(['POST', 'PUT', 'PATCH'], '/v1/me/*', limitBody)
+
+  app.route('/v1', configRoute(deps.remoteConfig))
+  app.route('/v1', healthRoute(deps.health))
+  if (deps.adminApiKey) app.route('/v1/admin', adminRoutes(deps.exportService, deps.adminApiKey))
+
+  registerTripRoutes(app, deps.tripService)
+  registerMeRoutes(app, deps.userService, deps.identityAdmin, deps.appleRevoker)
+  registerDeviceRoutes(app, deps.devices, deps.push)
+
+  return app
+}

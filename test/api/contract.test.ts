@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { createTarget, type ApiTarget } from './target.js'
+import { createTarget, resolveRemoteTarget, type ApiTarget } from './target.js'
 
 /**
- * Black-box contract tests over real HTTP. Locally the suite boots the real app on an
- * ephemeral port; with API_BASE_URL + API_TEST_TOKEN + API_TEST_ALLOW_REMOTE=1 it tests
- * that server instead (see README "Testing"). Everything it creates is deleted again.
+ * Black-box contract tests over real HTTP, against the server named by API_BASE_URL +
+ * API_TEST_TOKEN + API_TEST_ALLOW_REMOTE=1 (see README "Testing"). Everything it creates is
+ * deleted again. Without them the suite is skipped: local mode returns in the serverless
+ * migration's Phase 4 (DynamoDB Local).
  */
 
 // Some tests make a dozen sequential requests (create several trips, then page through them). Against a
@@ -23,11 +24,17 @@ const remote = () => target.mode === 'remote'
 // A CDN that compresses a response (Vercel does) may turn a strong ETag into a weak one: `W/"1"`.
 const opaque = (etag: string | null) => etag?.replace(/^W\//, '')
 
+// Read env once at load: decides whether the suites below run at all.
+const configured = resolveRemoteTarget(process.env) !== null
+const suite = configured ? describe : describe.skip
+
 beforeAll(async () => {
-  target = await createTarget()
+  if (!configured) return
+  target = (await createTarget())!
 })
 
 afterAll(async () => {
+  if (!configured) return
   try {
     for (const id of created) {
       await call(`/v1/trips/${id}`, { method: 'DELETE' }).catch(() => undefined)
@@ -86,7 +93,7 @@ async function expectError(res: Response, status: number, code: string): Promise
   return body
 }
 
-describe('GET /v1/health', () => {
+suite('GET /v1/health', () => {
   it('is public, reports the database as reachable and is never cached', async () => {
     const res = await call('/v1/health', { token: null })
     expect(res.status).toBe(200)
@@ -96,7 +103,7 @@ describe('GET /v1/health', () => {
   })
 })
 
-describe('GET /v1/config', () => {
+suite('GET /v1/config', () => {
   it('is public, served as JSON with an ETag and no-cache', async () => {
     const res = await call('/v1/config', { token: null })
     expect(res.status).toBe(200)
@@ -122,7 +129,7 @@ describe('GET /v1/config', () => {
   })
 })
 
-describe('authentication', () => {
+suite('authentication', () => {
   it('rejects a missing token with the error shape', async () => {
     await expectError(await call('/v1/trips', { token: null }), 401, 'unauthorized')
     await expectError(await call('/v1/me', { token: null }), 401, 'unauthorized')
@@ -151,7 +158,7 @@ describe('authentication', () => {
   })
 })
 
-describe('trip lifecycle', () => {
+suite('trip lifecycle', () => {
   it('creates a trip: 201 with ETag, Location and the stored document', async () => {
     const name = unique('create')
     const { id, res, trip } = await createTrip(name)
@@ -304,7 +311,7 @@ describe('trip lifecycle', () => {
   })
 })
 
-describe('request validation', () => {
+suite('request validation', () => {
   it('rejects an invalid document with 422', async () => {
     await expectError(
       await call('/v1/trips', { method: 'POST', json: { name: unique('bad'), destinations: 'nope' } }),
@@ -339,7 +346,7 @@ describe('request validation', () => {
   })
 })
 
-describe("another user's trips", () => {
+suite("another user's trips", () => {
   it('are not found, not forbidden, and never listed', async (ctx) => {
     if (!target.otherToken) return ctx.skip()
     const { id, trip } = await createTrip()
@@ -369,7 +376,7 @@ describe("another user's trips", () => {
   })
 })
 
-describe('/v1/me', () => {
+suite('/v1/me', () => {
   it('returns the profile, then patches it', async () => {
     const res = await call('/v1/me')
     expect(res.status).toBe(200)
@@ -429,7 +436,7 @@ describe('/v1/me', () => {
   })
 })
 
-describe('/v1/me/devices', () => {
+suite('/v1/me/devices', () => {
   const deviceBody = (over: Json = {}): Json => ({
     bundleId: 'com.blackbird.imontour.dev',
     apnsToken: 'a1b2c3d4e5f6',
@@ -501,7 +508,7 @@ describe('/v1/me/devices', () => {
   })
 })
 
-describe('unknown routes', () => {
+suite('unknown routes', () => {
   it('answer 404 with the error shape', async () => {
     await expectError(await call('/v1/nope', { token: null }), 404, 'not_found')
     // Outside /v1 a hosted platform (Vercel) answers with its own 404 page before the app is reached.

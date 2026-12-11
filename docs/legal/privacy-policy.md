@@ -25,15 +25,14 @@ To provide the service: sign you in, save and return your trips, and keep the se
 
 ## Who processes it
 
-- **Supabase** (database and sign-in), data stored in Ireland (EU).
-- **Vercel** (hosting and request logs), ⟦processed in the United States / EU, update after the function region moves⟧.
+- **Amazon Web Services** (hosting, database, sign-in and request logs), data stored in Stockholm, Sweden (EU).
 - **Apple and Google**, when you use their sign-in. **Apple** also delivers our notifications to your device (Apple Push Notification service).
 
 These providers act on our behalf under their own data-protection terms. ⟦Transfer mechanism for US processing, e.g. Standard Contractual Clauses / Data Privacy Framework — confirm with the providers' DPAs.⟧
 
 ## How long we keep it
 
-Account details and trips are kept until you delete your account. Technical logs are kept for ⟦retention period⟧. Backups, once enabled, may hold deleted data for up to ⟦backup window⟧.
+Account details and trips are kept until you delete your account. Technical logs are kept for 14 days. Backups, once enabled, may hold deleted data for up to ⟦backup window⟧.
 
 ## Your rights and choices
 

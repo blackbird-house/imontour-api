@@ -1,0 +1,197 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  imontour guardrails (one stack per project, deployed before anything else):
+  an SNS email topic and CloudWatch alarms. The monthly budget is created by
+  scripts/aws-guardrails.sh, because CloudFormation cannot create budgets in
+  eu-north-1. Everything here is inside the Always Free tier: alarms are split
+  so the three projects use 10 alarm metrics in total (prod 6, staging 2, dev 2),
+  and SNS email is free up to 1,000 messages a month.
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+  AlertEmail:
+    Type: String
+    Description: Where alarms are sent. AWS emails it once to confirm the subscription.
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+  AlarmSet:
+    Type: String
+    AllowedValues: [minimal, full]
+    Default: minimal
+    Description: >-
+      minimal = 2 account-wide Lambda alarms. full = those plus 4 DynamoDB
+      alarms on the app table. Use full only in prod, to stay within 10 free
+      alarm metrics across all projects.
+  TableName:
+    Type: String
+    Default: ''
+    Description: The app's DynamoDB table (full only). Alarms stay silent until it exists.
+  ReadCapacityShare:
+    Type: Number
+    Default: 15
+    Description: Provisioned RCU this environment's table is given (full only).
+  WriteCapacityShare:
+    Type: Number
+    Default: 15
+    Description: Provisioned WCU this environment's table is given (full only).
+
+Conditions:
+  Full: !Equals [!Ref AlarmSet, full]
+
+Resources:
+  # Not encrypted on purpose: CloudWatch cannot publish to a topic encrypted
+  # with the AWS-managed SNS key, and a customer-managed KMS key costs $1/month.
+  # Alarm messages hold no secrets.
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub 'imontour-${Environment}-alerts'
+      DisplayName: !Sub 'imontour ${Environment}'
+
+  AlertsEmail:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # Account-wide Lambda metrics (no function dimension), so these work for
+  # every function the app stacks create, without knowing their names.
+  LambdaErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'imontour-${Environment}-lambda-errors'
+      AlarmDescription: A Lambda function in this project returned errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+
+  LambdaThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'imontour-${Environment}-lambda-throttles'
+      AlarmDescription: Lambda refused invocations (concurrency limit reached).
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+
+  # Provisioned DynamoDB capacity is billed by what is provisioned, not used,
+  # so these warn about throttling (users see errors), not about cost. The
+  # budget covers cost. Table-level only: GSI capacity is not watched here.
+  TableReadNearCapacity:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Full
+    Properties:
+      AlarmName: !Sub 'imontour-${Environment}-table-read-80pct'
+      AlarmDescription: !Sub 'Table reads above 80% of the ${ReadCapacityShare} RCU provisioned, for 15 minutes.'
+      Metrics:
+        - Id: used
+          Expression: !Sub 'consumed / PERIOD(consumed) / ${ReadCapacityShare} * 100'
+          Label: Percent of provisioned RCU used
+        - Id: consumed
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: ConsumedReadCapacityUnits
+              Dimensions:
+                - Name: TableName
+                  Value: !Ref TableName
+            Period: 300
+            Stat: Sum
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+
+  TableWriteNearCapacity:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Full
+    Properties:
+      AlarmName: !Sub 'imontour-${Environment}-table-write-80pct'
+      AlarmDescription: !Sub 'Table writes above 80% of the ${WriteCapacityShare} WCU provisioned, for 15 minutes.'
+      Metrics:
+        - Id: used
+          Expression: !Sub 'consumed / PERIOD(consumed) / ${WriteCapacityShare} * 100'
+          Label: Percent of provisioned WCU used
+        - Id: consumed
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: ConsumedWriteCapacityUnits
+              Dimensions:
+                - Name: TableName
+                  Value: !Ref TableName
+            Period: 300
+            Stat: Sum
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+
+  TableReadThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Full
+    Properties:
+      AlarmName: !Sub 'imontour-${Environment}-table-read-throttles'
+      AlarmDescription: DynamoDB rejected reads on the app table (capacity exceeded).
+      Namespace: AWS/DynamoDB
+      MetricName: ReadThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Ref TableName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+
+  TableWriteThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Full
+    Properties:
+      AlarmName: !Sub 'imontour-${Environment}-table-write-throttles'
+      AlarmDescription: DynamoDB rejected writes on the app table (capacity exceeded).
+      Namespace: AWS/DynamoDB
+      MetricName: WriteThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Ref TableName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+
+Outputs:
+  AlertsTopicArn:
+    Description: SNS topic for alerts; other stacks can send alarms here too
+    Value: !Ref AlertsTopic
+    Export:
+      Name: !Sub 'imontour-${Environment}-alerts-topic'
