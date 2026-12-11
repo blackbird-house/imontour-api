@@ -8,6 +8,8 @@ TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFor
 - Plan: [docs/superpowers/plans/2026-10-20-imontour-api.md](docs/superpowers/plans/2026-10-20-imontour-api.md)
 - Backlog: [docs/backlog.md](docs/backlog.md), what is left after the first deployed version
 - iOS account requirements: [docs/ios-account-answers.md](docs/ios-account-answers.md), our answers to the app's request (what is done, what the owner must check)
+- Chat: [docs/chat/decisions.md](docs/chat/decisions.md), the decisions behind chat, and [docs/ios-chat-answers.md](docs/ios-chat-answers.md), our reply to the app's chat API proposal
+- Profiles and follow: [docs/follow/decisions.md](docs/follow/decisions.md) and [docs/ios-follow-answers.md](docs/ios-follow-answers.md), the same for the app's follow request
 - Legal: [docs/legal](docs/legal/README.md), data inventory, privacy policy, terms, App Store privacy labels. Served at `/privacy` and `/terms` once finished (`npm run legal`)
 
 ## Quick start (local)

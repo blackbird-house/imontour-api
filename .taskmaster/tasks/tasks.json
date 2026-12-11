@@ -9,7 +9,7 @@
         "testStrategy": "Docs only. Every numbered question has a written answer; links resolve; the app team's reply lists each place the API differs from the proposal.",
         "priority": "high",
         "dependencies": [],
-        "status": "pending",
+        "status": "in-progress",
         "subtasks": []
       },
       {
@@ -313,7 +313,7 @@
         "testStrategy": "Docs only. Every question has a written answer; the reply lists each place the API will differ from the proposal; chat/1 points at the handle decision instead of deciding it again.",
         "priority": "high",
         "dependencies": [],
-        "status": "pending",
+        "status": "in-progress",
         "subtasks": []
       },
       {
