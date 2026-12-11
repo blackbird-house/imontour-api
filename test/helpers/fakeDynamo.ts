@@ -29,6 +29,8 @@ class CancelledError extends Error {
 
 export class FakeDynamo {
   readonly items = new Map<string, Item>()
+  /** When set, Query and Scan return at most this many items per call and a LastEvaluatedKey, like the 1 MB page limit. */
+  pageSize: number | undefined
   readonly sent: { name: string; input: Record<string, unknown> }[] = []
 
   /** The fake, typed as the client the adapters take. */
@@ -73,7 +75,8 @@ export class FakeDynamo {
       } else {
         throw new Error('FakeDynamo: unsupported query')
       }
-      return { Items: items.map((i) => structuredClone(i)) }
+      const { page, lastKey } = this.paged(items, input.ExclusiveStartKey as Key | undefined)
+      return { Items: page.map((i) => structuredClone(i)), LastEvaluatedKey: lastKey }
     }
     if (command instanceof ScanCommand) {
       // Only the admin export's filters: `pk = :pk`, and `sk = :sk AND email = :email`.
@@ -84,11 +87,9 @@ export class FakeDynamo {
       }
       const filter = match[input.FilterExpression as string]
       if (!filter) throw new Error('FakeDynamo: unsupported scan')
-      return {
-        Items: this.all()
-          .filter(filter)
-          .map((i) => structuredClone(i)),
-      }
+      // The filter runs after the page is read, so a page can come back empty with more to follow.
+      const { page, lastKey } = this.paged(this.all(), input.ExclusiveStartKey as Key | undefined)
+      return { Items: page.filter(filter).map((i) => structuredClone(i)), LastEvaluatedKey: lastKey }
     }
     if (command instanceof TransactWriteCommand) return this.transact(input)
     if (command instanceof BatchWriteItemCommand) {
@@ -100,6 +101,14 @@ export class FakeDynamo {
       return { UnprocessedItems: {} }
     }
     throw new Error(`FakeDynamo: unsupported command ${command.constructor.name}`)
+  }
+
+  private paged(items: Item[], startKey: Key | undefined) {
+    const from = startKey ? items.findIndex((i) => keyOf(i) === keyOf(startKey)) + 1 : 0
+    if (!this.pageSize) return { page: items.slice(from), lastKey: undefined }
+    const page = items.slice(from, from + this.pageSize)
+    const more = from + this.pageSize < items.length
+    return { page, lastKey: more ? { pk: page.at(-1)!.pk, sk: page.at(-1)!.sk } : undefined }
   }
 
   private transact(input: Record<string, unknown>) {
