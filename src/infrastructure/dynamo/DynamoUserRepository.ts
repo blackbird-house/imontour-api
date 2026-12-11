@@ -130,23 +130,27 @@ export class DynamoUserRepository implements UserRepository {
     }))
 
     // 2. Delete in an order where a partial failure always leaves what a retry needs:
-    //   a. everything except identity items, identity owners and the profile (install owners,
-    //      devices, trips, ...), in batches with backoff;
+    //   a. everything except identity items, identity owners and the profile (install owners first,
+    //      in their own batches; then devices, trips, ...), in batches with backoff;
     //   b. the identity items, the identity owners and the profile together in ONE transaction,
     //      as the very last step: all or nothing. Until it commits, the identity still resolves to
     //      this user and a retry still finds the identities, so a retry finishes the job.
     const isLast = (i: { sk: string }) => i.sk === tableKeys.profileSk() || i.sk.startsWith('IDENTITY#')
-    const ordered = [...installOwners, ...allItems.filter((i) => !isLast(i))]
+    const others = allItems.filter((i) => !isLast(i))
     const last = [...allItems.filter(isLast), ...identityOwners]
 
+    // Install owners get their own batches, finished before any device is touched: a retry derives
+    // them from the DEVICE# items, so a device must not go while its owner item is still there.
     const deadline = this.now() + REMOVE_DEADLINE_MS
-    for (let i = 0; i < ordered.length; i += 25) {
-      await this.batchDelete(
-        ordered.slice(i, i + 25).map((item) => ({
-          DeleteRequest: { Key: marshall({ pk: item.pk, sk: item.sk }) },
-        })),
-        deadline,
-      )
+    for (const group of [installOwners, others]) {
+      for (let i = 0; i < group.length; i += 25) {
+        await this.batchDelete(
+          group.slice(i, i + 25).map((item) => ({
+            DeleteRequest: { Key: marshall({ pk: item.pk, sk: item.sk }) },
+          })),
+          deadline,
+        )
+      }
     }
     await this.transactDelete(last, deadline)
 

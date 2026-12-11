@@ -135,8 +135,8 @@ describe('DynamoUserRepository.remove', () => {
 
     await users.remove(userId)
 
-    // 4 items (2 install owners, 2 devices), one applied per call: 4, 3, 2, 1.
-    expect(batches()).toEqual([4, 3, 2, 1])
+    // Install owners (2) then devices (2), one applied per call: 2, 1, then 2, 1.
+    expect(batches()).toEqual([2, 1, 2, 1])
   })
 
   it('throws instead of returning when items are still unprocessed after the retries', async () => {
@@ -169,7 +169,7 @@ describe('DynamoUserRepository.remove', () => {
     it('uses several batches for a big account', async () => {
       const userId = await seedUser('big-0', DEVICES)
       await users.remove(userId)
-      expect(batches()).toEqual([25, 25, 10])
+      expect(batches()).toEqual([25, 5, 25])
       expect(db.all()).toEqual([])
     })
 
@@ -188,6 +188,23 @@ describe('DynamoUserRepository.remove', () => {
 
       expect(removed).toEqual([{ issuer: ISSUER, subject: 'big-1' }])
       // Including the owner items, which live outside the user's partition.
+      expect(db.all()).toEqual([])
+    })
+
+    it('leaves no install owner behind when the install-owner phase fails partway and is retried', async () => {
+      const userId = await seedUser('big-6', DEVICES)
+      // First call applies 10 of 25 install owners, then nothing more is applied.
+      db.applyForCall = (call) => (call === 1 ? 10 : 0)
+
+      await expect(users.remove(userId)).rejects.toThrow(/unprocessed/i)
+
+      // No device was deleted yet, so a retry can still derive every install owner.
+      expect(db.all().filter((i) => i.sk.startsWith('DEVICE#'))).toHaveLength(DEVICES)
+
+      db.applyForCall = undefined
+      await users.remove(userId)
+
+      expect(db.all().filter((i) => i.pk.startsWith('INSTALL#'))).toEqual([])
       expect(db.all()).toEqual([])
     })
 
