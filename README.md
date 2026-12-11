@@ -162,6 +162,26 @@ One-time setup outside the repo: enable Sign in with Apple on each environment's
 
 `GET /v1/config` and `GET /v1/health` are public; everything under `/v1/trips` and `/v1/me` requires a token.
 
+### Session
+
+After sign-in the app holds three Cognito tokens. Lifetimes are set on the app client in [`template.yaml`](template.yaml) (`UserPoolClient`):
+
+| Token | Lifetime | Use |
+|---|---|---|
+| ID token | 60 minutes | Sent to the API as `Authorization: Bearer`. Keep it in memory |
+| Access token | 60 minutes | Cognito's own user calls. The API does not accept it as a substitute (it has no `email`) |
+| Refresh token | 30 days from sign-in, fixed | Gets new ID and access tokens without Apple or Google. Keep it in the Keychain |
+
+Rules for the iOS app:
+
+1. **Refresh** with Cognito `InitiateAuth`, `AuthFlow: REFRESH_TOKEN_AUTH`, `AuthParameters: { REFRESH_TOKEN }`, a few minutes before the ID token's `exp` or after a 401. The response has new ID and access tokens and no new refresh token (rotation is off).
+2. **401 from the API:** refresh once and retry the request once. If the refresh itself is refused (`NotAuthorizedException`), the session is over: clear the tokens and show sign-in. Never sign the user out for anything else.
+3. **503, other 5xx, timeouts, no network,** at the API or at Cognito: keep the session and retry with backoff. A 503 means the API could not fetch signing keys (see [Auth](#auth)), not that the token is bad.
+4. **After 30 days** the refresh token expires and rule 2 shows sign-in: one tap on Apple or Google, same account. The 30 days count from sign-in, not from the last use; a session that slides with activity needs refresh token rotation (backlog 33).
+5. **Sign out** (this device): Cognito `RevokeToken` with the refresh token (revocation is on), then clear the tokens. An ID token already issued stays valid at the API until its `exp` (at most an hour), because the API checks tokens without asking Cognito; dropping it from memory is what ends it on the device.
+6. **Sign in with Apple credential check:** on every launch and on `ASAuthorizationAppleIDProvider.credentialRevokedNotification`, call `getCredentialState(forUserID:)` with the Apple user id (the `sub` after `apple_`). If it is `.revoked` or `.notFound`, sign out as in rule 5. Apple expects this; Google has no equivalent requirement.
+7. **Account deletion:** `DELETE /v1/me` (with `X-Apple-Authorization-Code` for Apple), then clear the tokens on this device. The Cognito user is deleted, so every refresh token dies; an ID token still held elsewhere behaves as described under [Profile endpoints](#profile-endpoints).
+
 ### Data export (operator only)
 
 For access/portability requests that arrive by email. Not part of `openapi.yaml` or the app (the Bruno collection has it in its own **Admin** folder): only you call it, with a secret that is not a user token. It exists only when `ADMIN_API_KEY` is set on that environment.

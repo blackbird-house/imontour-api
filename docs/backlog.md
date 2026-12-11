@@ -53,8 +53,9 @@ Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (Dyna
 | 28 | **Place-search proxy over GeoNames** (`/places/suggest`, `/places/search`) | Optional in the design; protects the shared GeoNames quota (10,000 a day, 1,000 an hour). Build when the app asks. |
 | 29 | **Swift client generation from `openapi.yaml`** | May turn up contract changes. Operation ids are fixed. |
 | 30 | **Real remote config values** | `GET /v1/config` serves `schemaVersion` and empty flags. Minimum and recommended app versions and feature flags are added when the app needs them. |
-| 31 | **Decide how the app handles `503`** | The API answers 503 when the auth key service is unreachable, so the app should retry instead of signing the user out. Agree this when building the client. |
+| 31 | **Agree the `503` handling with the app team** | Proposed in the README "Session" rules (2026-12-11): retry 503 and other 5xx with backoff, sign out only when a refresh is refused after a 401. Left: the app team confirms, and we check what API Gateway's JWT authorizer answers when Cognito's keys are unreachable (Phase 5). |
 | 32 | **Link an Apple and a Google account of the same person** | Decided 2026-12-11: not in v1. Signing in with the other provider creates a separate account. Options when it matters: automatic by verified email (fails with Hide My Email) or an explicit "connect Google" in settings (needs an endpoint and a merge rule). |
+| 33 | **Sessions that slide with activity** | Decided 2026-12-11: v1 keeps a fixed 30-day refresh token, so users tap Apple or Google again 30 days after sign-in. A session that ends only after inactivity needs Cognito refresh token rotation (check that the Lite plan includes it; the app refreshes with `GetTokensFromRefreshToken` instead of `REFRESH_TOKEN_AUTH`). |
 
 ## Things we decided not to do, and why
 
