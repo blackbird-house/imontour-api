@@ -459,7 +459,7 @@ This repo follows a working agreement (see [`CLAUDE.md`](CLAUDE.md) and [ADR 000
 | `staging` | what is being prepared for release | pull requests from `develop` |
 | `main` | released code only, every release is tagged `vX.Y.Z` | pull requests from `staging` |
 
-1. **Epics.** Each Task Master tag gets an `epic/<tag>` branch from `develop`, with a PR into `develop` opened, ready for review, as soon as it is pushed; its body lists the tasks still open. `develop` is merged into the epic (a merge commit, through a PR) whenever it moves.
+1. **Epics.** Each Task Master tag gets an `epic/<tag>` branch from `develop`, pushed without a PR; its PR into `develop` is opened only when every task of the tag has merged. `develop` is merged into the epic (a merge commit, through a PR) whenever it moves.
 2. **One task, one branch.** Cut it from its epic (`develop` for an untagged chore) and name it `<type>/<task-id>-<slug>`, where type is `feature`, `fix` or `chore`. Commits are Conventional Commits (`type(scope): summary`) with a `Refs: <tag>/<id>` line.
 3. **Merge gate.** A task PR merges into its epic once CI passes (format, lint, type-check, OpenAPI/collection/legal checks) and an independent review finds nothing blocking. A PR with several commits is squash-merged; one with exactly one commit gets a merge commit.
 4. **Epic done.** The full test suite runs once (`npm test`), and its result and SHA go in the epic PR with example requests and responses. The owner merges it into `develop` with a merge commit.
