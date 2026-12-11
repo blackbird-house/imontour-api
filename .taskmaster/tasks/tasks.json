@@ -538,7 +538,7 @@
             "title": "HTTP kit and auth from authorizer claims",
             "description": "3.1 and 3.2: src/adapters/http/* (event, response, errors, body, auth, handler) test-first with fake APIGatewayProxyEventV2 events; claims from requestContext.authorizer.jwt.claims; APP_ENV=local falls back to JwtVerifier. New files only.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "testStrategy": "Fake APIGatewayProxyEventV2 events: 400, 415, 413, 422 naming the field, 404 on unknown routeKey, domain errors map to today's codes, x-request-id echoed; authorizer claims path and the APP_ENV=local fallback."
           },
@@ -547,7 +547,7 @@
             "title": "Account deletion retries UnprocessedItems",
             "description": "3.14: DynamoUserRepository.remove retries UnprocessedItems with exponential backoff and throws if items remain. Fake-client tests.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "testStrategy": "Fake client returning UnprocessedItems: everything deleted in the end; a client that never succeeds makes remove throw."
           },
@@ -556,7 +556,7 @@
             "title": "Trip list pagination returns every trip",
             "description": "3.12 first bug: query Limit: limit and use LastEvaluatedKey as is (or a cursor from the last item), so no trip is skipped between pages. Fake-client test: 5 trips, page size 2 gives 2+2+1, each id once. No template change.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "testStrategy": "Fake client: 5 trips, page size 2 gives 2+2+1 with every id once; a page truncated at 1 MB still returns a cursor."
           },
@@ -565,7 +565,7 @@
             "title": "Admin export reads every page",
             "description": "3.13 without a new GSI: read a user's data with Query on pk = USER#<id> following LastEvaluatedKey; the email lookup scan follows every page. Fake-client tests with several pages. A GSI for the email lookup is deferred (subtask 9).",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "testStrategy": "Fake client with several pages: a user with more than one page of items is exported whole; two users with the same email are both found."
           },
@@ -574,7 +574,7 @@
             "title": "Layers and rules into domain and use cases",
             "description": "3.7 to 3.9: move use cases to application/<area>, ports next to them, implementations to adapters/; split src/auth into ports and adapters/auth; revision rule, summarize and document limits in the domain; RevisionRequired, expectedRevision, opaque cursor, Clock and IdGenerator ports. Behaviour unchanged; all tests stay green.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [2, 3, 4],
             "testStrategy": "Behaviour unchanged: the existing suite stays green; use-case unit tests need no AWS."
           },
@@ -583,7 +583,7 @@
             "title": "Routes, handlers, container and OpenAPI without Hono",
             "description": "3.3 to 3.6 and 3.10: port routes per domain onto the HTTP kit, src/handlers/{trips,users,system,admin}.ts and container.ts matching template.yaml, users handler uses createIdentityProviderAdmin(config.userPoolId), devices wired; operations.ts with zod-to-openapi and an empty openapi.yaml diff apart from the issuer; route contract test against template.yaml; delete src/application/App.ts and api/*.ts.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [1, 5],
             "testStrategy": "Handler tests per route with in-memory repositories; npm run openapi:check shows no diff apart from the issuer; the route contract test matches template.yaml."
           },
@@ -592,7 +592,7 @@
             "title": "Architecture test and remove Hono",
             "description": "3.11 and 3.15: a vitest test that fails on imports against the layer rule; remove hono and @hono/zod-openapi; grep -r hono src test scripts is empty; update docs/architecture/layering.md and CLAUDE.md.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [6],
             "testStrategy": "The architecture test fails on a wrong import; grep -r hono src test scripts is empty."
           },
