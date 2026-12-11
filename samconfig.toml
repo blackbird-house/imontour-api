@@ -1,0 +1,76 @@
+# SAM CLI settings, one section per environment (sam <command> --config-env <env>).
+# Each environment is its own project (AWS account). The bucket and role come from
+# that project's bootstrap stack outputs (stack imontour-bootstrap, bootstrap.yaml):
+#   s3_bucket = ArtifactsBucketName, role_arn = CloudFormationExecutionRoleArn.
+# role_arn is required: CloudFormation can't act with an `aws login` session, so it
+# runs as imontour-cfn-execution. `profile` is the local `aws login` profile; CI
+# (Phase 6) signs in with GitHub OIDC instead and overrides it.
+
+version = 0.1
+
+[default.global.parameters]
+region = "eu-north-1"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+# ── dev (project imontour-dev, 534918083922) ─────────────────────────────────
+[dev.global.parameters]
+region = "eu-north-1"
+profile = "imontour-dev"
+
+[dev.deploy.parameters]
+stack_name = "imontour-api-dev"
+s3_bucket = "imontour-bootstrap-artifactsbucket-409yvxsvmswf"
+s3_prefix = "imontour-api"
+role_arn = "arn:aws:iam::534918083922:role/imontour-cfn-execution"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Stage=dev"
+tags = "app=imontour env=dev"
+confirm_changeset = false
+fail_on_empty_changeset = false
+
+[dev.logs.parameters]
+stack_name = "imontour-api-dev"
+
+# ── staging (project imontour-staging, 201333676512) ─────────────────────────
+[staging.global.parameters]
+region = "eu-north-1"
+profile = "imontour-staging"
+
+[staging.deploy.parameters]
+stack_name = "imontour-api-staging"
+s3_bucket = "imontour-bootstrap-artifactsbucket-phd7ogqaswmm"
+s3_prefix = "imontour-api"
+role_arn = "arn:aws:iam::201333676512:role/imontour-cfn-execution"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Stage=staging"
+tags = "app=imontour env=staging"
+confirm_changeset = true
+fail_on_empty_changeset = false
+
+[staging.logs.parameters]
+stack_name = "imontour-api-staging"
+
+# ── prod (project imontour-prod, 482089531118) ───────────────────────────────
+[prod.global.parameters]
+region = "eu-north-1"
+profile = "imontour-prod"
+
+[prod.deploy.parameters]
+stack_name = "imontour-api-prod"
+s3_bucket = "imontour-bootstrap-artifactsbucket-7tmwpbi06uzm"
+s3_prefix = "imontour-api"
+role_arn = "arn:aws:iam::482089531118:role/imontour-cfn-execution"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Stage=prod"
+tags = "app=imontour env=prod"
+confirm_changeset = true
+fail_on_empty_changeset = false
+
+[prod.logs.parameters]
+stack_name = "imontour-api-prod"
