@@ -40,3 +40,4 @@ Add a row with every new ADR, and update the status here when one is superseded.
 | ADR | Decision | Status |
 |---|---|---|
 | [0001](0001-adopt-the-working-agreement.md) | Adopt the working agreement: epic git flow, autopilot with a merge gate, tests per epic | accepted |
+| [0002](0002-dynamodb-sort-orders-and-write-capacity.md) | DynamoDB sort orders (one LSI plus lookup items) and write capacity once chat exists | proposed |
