@@ -419,6 +419,7 @@ src/
   domain/             entities, services and ports (trips, users, devices, config, health)
   infrastructure/     adapters: DynamoDB repositories, remote config file
   application/        Hono app: routes, OpenAPI contract (contract/), HTTP helpers, auth middleware
+  adapters/http/      Lambda HTTP kit replacing the Hono app (Phase 3): defineRoutes on routeKey, body parsing, error mapping, auth from authorizer claims
   auth/               token verification (Cognito, Apple, Google), Sign in with Apple revoke, identity provider admin (Cognito)
   handlers/           Lambda entry points; authTriggers.ts = Cognito sign-in triggers
   schemas/            Zod schemas of the API documents
