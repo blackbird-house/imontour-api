@@ -1,6 +1,6 @@
 # Answers to the iOS app's account requirements
 
-> **Update 2026-12-11:** sign-in is moving from Supabase Auth to Amazon Cognito, and the API from Vercel to AWS ([serverless migration plan](superpowers/plans/2026-12-11-serverless-sam-migration.md)). Answers below that name Supabase, `supabase/config.toml` or the Vercel URL describe the setup at the time of writing; the app's sign-in and base URL change with the Cognito work (plan Phases 2 and 3).
+> **Update 2026-12-11:** sign-in is moving from Supabase Auth to Amazon Cognito, and the API from Vercel to AWS ([serverless migration plan](superpowers/plans/2026-12-11-serverless-sam-migration.md)). Answers below that name Supabase, `supabase/config.toml` or the Vercel URL describe the setup at the time of writing; the app's sign-in and base URL change with the Cognito work (plan Phases 2 and 3). Items 1 and 3 now use native Sign in with Apple and Google through Cognito custom auth ([design](superpowers/specs/2026-12-11-native-social-sign-in-design.md), README "Sign in with Apple and Google").
 
 Reply to `docs/api/account-requirements.md` in [blackbird-house/imontour](https://github.com/blackbird-house/imontour) (written 2026-10-30), checked against this repo's `develop` branch on 2026-10-30. Item numbers match theirs.
 

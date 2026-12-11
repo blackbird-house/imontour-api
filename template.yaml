@@ -15,6 +15,17 @@ Parameters:
     Type: String
     AllowedValues: [dev, staging, prod]
     Description: Environment. Each one lives in its own project (AWS account).
+  # Native sign-in (docs/superpowers/specs/2026-12-11-native-social-sign-in-design.md):
+  # which apps' Apple and Google ID tokens the sign-in triggers accept. Not
+  # secrets; set per environment in samconfig.toml. Empty = that provider is off.
+  AppleAudiences:
+    Type: String
+    Default: ''
+    Description: Comma-separated bundle IDs allowed as the aud of Sign in with Apple tokens.
+  GoogleAudiences:
+    Type: String
+    Default: ''
+    Description: Comma-separated Google iOS OAuth client IDs allowed as the aud of Google ID tokens.
 
 Mappings:
   # DynamoDB: the Always Free tier is 25 RCU + 25 WCU of PROVISIONED capacity
@@ -71,9 +82,9 @@ Globals:
       Variables:
         APP_ENV: !Ref Stage
         DYNAMODB_TABLE: !Ref Table
-        AUTH_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
-        AUTH_AUDIENCE: !Ref UserPoolClient
-        AUTH_JWKS_URL: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}/.well-known/jwks.json'
+        # AUTH_ISSUER, AUTH_AUDIENCE, AUTH_JWKS_URL are set on each API function, not
+        # here: the user pool invokes AuthTriggersFunction, so that function must
+        # not reference the pool (circular dependency).
         NODE_OPTIONS: --enable-source-maps
     Tags:
       app: imontour
@@ -108,8 +119,11 @@ Resources:
         - { Key: env, Value: !Ref Stage }
 
   # ── Sign-in ───────────────────────────────────────────────────────────────
-  # Cognito Lite tier: 10,000 monthly active users free. Default email sender
-  # (no SES), no SMS. Retained like the table: deleting it would lock every user out.
+  # Cognito Lite tier: 10,000 monthly active users free (Apple and Google
+  # sign-ins included). Sign-in is native Apple or Google only, through custom
+  # auth and AuthTriggersFunction: usernames are apple_<sub> / google_<sub>, no
+  # passwords are ever used, and Cognito sends no email. Retained like the table:
+  # deleting it would lock every user out.
   UserPool:
     Type: AWS::Cognito::UserPool
     DeletionPolicy: Retain
@@ -117,19 +131,13 @@ Resources:
     Properties:
       UserPoolName: !Sub 'imontour-${Stage}'
       UserPoolTier: LITE
-      UsernameAttributes: [email]
       UsernameConfiguration:
         CaseSensitive: false
-      AutoVerifiedAttributes: [email]
-      # A changed email only takes effect once the new address is verified; until
-      # then the old, verified one stays on the account.
-      UserAttributeUpdateSettings:
-        AttributesRequireVerificationBeforeUpdate: [email]
       Schema:
         - Name: email
           AttributeDataType: String
           Mutable: true
-          Required: true
+          Required: false
           StringAttributeConstraints:
             MinLength: '1'
             MaxLength: '320'
@@ -143,7 +151,12 @@ Resources:
           TemporaryPasswordValidityDays: 7
       AccountRecoverySetting:
         RecoveryMechanisms:
-          - { Name: verified_email, Priority: 1 }
+          - { Name: admin_only, Priority: 1 }
+      LambdaConfig:
+        PreSignUp: !GetAtt AuthTriggersFunction.Arn
+        DefineAuthChallenge: !GetAtt AuthTriggersFunction.Arn
+        CreateAuthChallenge: !GetAtt AuthTriggersFunction.Arn
+        VerifyAuthChallengeResponse: !GetAtt AuthTriggersFunction.Arn
       EmailConfiguration:
         EmailSendingAccount: COGNITO_DEFAULT
       DeletionProtection: !If [IsProtected, ACTIVE, INACTIVE]
@@ -152,10 +165,13 @@ Resources:
       UserPoolTags:
         app: imontour
         env: !Ref Stage
-      # Sign in with Apple (an AWS::Cognito::UserPoolIdentityProvider) is added
-      # when the iOS app moves to Cognito.
 
-  # The iOS app: a public client (no secret), SRP sign-in and refresh tokens.
+  # The iOS app: a public client (no secret), custom auth (provider token) and
+  # refresh tokens. Cognito checks SignUp's attributes against WriteAttributes,
+  # so `email` must be writable for the app to send it at sign-up (the pre
+  # sign-up trigger requires it to equal the token's). `email_verified` is never
+  # writable: an email changed later through Cognito arrives unverified, and the
+  # API ignores unverified emails.
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
@@ -163,8 +179,10 @@ Resources:
       UserPoolId: !Ref UserPool
       GenerateSecret: false
       ExplicitAuthFlows:
-        - ALLOW_USER_SRP_AUTH
+        - ALLOW_CUSTOM_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
+      ReadAttributes: [email, email_verified]
+      WriteAttributes: [email]
       PreventUserExistenceErrors: ENABLED
       EnableTokenRevocation: true
       AccessTokenValidity: 60
@@ -246,6 +264,11 @@ Resources:
         EntryPoints:
           - src/handlers/trips.ts
     Properties:
+      Environment:
+        Variables:
+          AUTH_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+          AUTH_AUDIENCE: !Ref UserPoolClient
+          AUTH_JWKS_URL: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}/.well-known/jwks.json'
       FunctionName: !Sub 'imontour-${Stage}-trips'
       Description: Trips (list, create, get, replace, rename, delete)
       Handler: src/handlers/trips.handler
@@ -283,6 +306,9 @@ Resources:
         LogGroup: !Ref UsersLogs
       Environment:
         Variables:
+          AUTH_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+          AUTH_AUDIENCE: !Ref UserPoolClient
+          AUTH_JWKS_URL: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}/.well-known/jwks.json'
           # Apple and APNs keys are SecureString parameters under this path
           # (apple/team-id, apple/key-id, apple/private-key, apple/client-id,
           # apns/team-id, apns/key-id, apns/private-key, apns/topics)
@@ -290,8 +316,16 @@ Resources:
           # put SecureStrings into environment variables, so the function reads
           # them at cold start.
           SECRETS_PATH: !Sub '/imontour/${Stage}/'
+          # Account deletion also deletes the Cognito user (CognitoIdentityProviderAdmin).
+          USER_POOL_ID: !Ref UserPool
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:ListUsers
+                - cognito-idp:AdminDeleteUser
+              Resource: !GetAtt UserPool.Arn
         # Only its own secrets: <SECRETS_PATH>apple/* and <SECRETS_PATH>apns/*.
         - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/apple/*' }
         - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/apns/*' }
@@ -305,6 +339,44 @@ Resources:
           { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: '/v1/me/devices/{installId}' } }
         TestDevicePush:
           { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: '/v1/me/devices/{installId}/test' } }
+
+  # Cognito triggers for native Sign in with Apple and Google: pre sign-up and
+  # the three custom-auth challenge steps. Verifies provider ID tokens against
+  # Apple's and Google's public keys; needs no AWS permission. Cognito waits at
+  # most 5 seconds for a trigger.
+  AuthTriggersFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Target: es2022
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        External:
+          - '@aws-sdk/*'
+        EntryPoints:
+          - src/handlers/authTriggers.ts
+    Properties:
+      FunctionName: !Sub 'imontour-${Stage}-auth-triggers'
+      Description: Cognito sign-in triggers (native Apple and Google)
+      Handler: src/handlers/authTriggers.handler
+      Timeout: 5
+      LoggingConfig:
+        LogGroup: !Ref AuthTriggersLogs
+      Environment:
+        Variables:
+          APPLE_AUDIENCES: !Ref AppleAudiences
+          GOOGLE_AUDIENCES: !Ref GoogleAudiences
+
+  AuthTriggersPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt AuthTriggersFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
 
   # Public: no token needed. Health does a DescribeTable; config is bundled.
   SystemFunction:
@@ -322,6 +394,11 @@ Resources:
         EntryPoints:
           - src/handlers/system.ts
     Properties:
+      Environment:
+        Variables:
+          AUTH_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+          AUTH_AUDIENCE: !Ref UserPoolClient
+          AUTH_JWKS_URL: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}/.well-known/jwks.json'
       FunctionName: !Sub 'imontour-${Stage}-system'
       Description: Health check and remote config (public)
       Handler: src/handlers/system.handler
@@ -370,6 +447,9 @@ Resources:
         LogGroup: !Ref AdminLogs
       Environment:
         Variables:
+          AUTH_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+          AUTH_AUDIENCE: !Ref UserPoolClient
+          AUTH_JWKS_URL: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}/.well-known/jwks.json'
           SECRETS_PATH: !Sub '/imontour/${Stage}/'
       Policies:
         - DynamoDBReadPolicy: { TableName: !Ref Table }
@@ -392,6 +472,11 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub '/aws/lambda/imontour-${Stage}-users'
+      RetentionInDays: 14
+  AuthTriggersLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/imontour-${Stage}-auth-triggers'
       RetentionInDays: 14
   SystemLogs:
     Type: AWS::Logs::LogGroup

@@ -74,7 +74,9 @@ Resources:
                 aws:SecureTransport: 'false'
 
   # Permissions boundary for every Lambda role the app stacks create. The
-  # functions only use DynamoDB (plus logs and traces). Set it in template.yaml
+  # functions use DynamoDB, their SSM secrets, logs and traces, and (users
+  # function only) Cognito's ListUsers/AdminDeleteUser to delete the sign-in
+  # user on account deletion. Set it in template.yaml
   # with Globals.Function.PermissionsBoundary (output FunctionBoundaryArn).
   FunctionBoundary:
     Type: AWS::IAM::ManagedPolicy
@@ -89,6 +91,14 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ResourcePrefix}-*'
               - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ResourcePrefix}-*/index/*'
+          # Account deletion removes the user-pool user (CognitoIdentityProviderAdmin).
+          # The function's own policy narrows this to its stack's pool.
+          - Sid: AppUserPools
+            Effect: Allow
+            Action:
+              - cognito-idp:ListUsers
+              - cognito-idp:AdminDeleteUser
+            Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
           - Sid: Logs
             Effect: Allow
             Action:
