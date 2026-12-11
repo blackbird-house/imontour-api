@@ -172,6 +172,13 @@ address given to the script.
    `bootstrap.yaml` to dev (updated), staging and prod (new), each with its
    own `imontour-bootstrap-cfn` service role. Each deploy role trusts only its
    own trigger: dev `develop`, staging `staging`, prod `v*` tags.
+   **To do before the first app deploy:** re-run it in all three projects.
+   `bootstrap.yaml` changed in the SAM plan's Phase 2.1 (function boundary may
+   read SSM parameters under `/imontour/`; the CloudFormation role may set up
+   API access-log delivery). IAM only, no cost. Then re-run
+   `scripts/aws-guardrails.sh prod <alert-email>` once the prod table exists:
+   its alarms now compare against the table's 10 RCU/WCU (was 15; GSI1 has
+   the other 5).
 2. Deploy from your laptop: `sam deploy --config-env dev --profile imontour-dev`.
    No keys stored anywhere; `aws login` sessions last 12 hours and renew for 90
    days.

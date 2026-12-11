@@ -133,7 +133,7 @@ Checks at startup (a violation throws a `ConfigError` naming the variable):
 
 ## Auth
 
-The iOS app signs in through an **Amazon Cognito** user pool (Sign in with Apple and Google as identity providers, configured in `template.yaml` in Phase 2 of the plan) and sends the Cognito token as `Authorization: Bearer <jwt>`. The API verifies the token locally (no call to Cognito) using the pool's `AUTH_JWKS_URL`, and enforces `iss`, `aud` and `exp`. From Phase 3, API Gateway checks the token before the function runs, so a bad token never reaches Lambda.
+The iOS app signs in through an **Amazon Cognito** user pool (defined in [`template.yaml`](template.yaml): pool `imontour-<env>`, Lite tier, iOS app client `imontour-<env>-ios`) and sends the Cognito token as `Authorization: Bearer <jwt>`. The API verifies the token locally (no call to Cognito) using the pool's `AUTH_JWKS_URL`, and enforces `iss`, `aud` and `exp`. From Phase 3, API Gateway checks the token before the function runs, so a bad token never reaches Lambda.
 
 If the signing keys cannot be fetched (JWKS timeout, network error, non-200 or invalid JWKS response), authenticated routes answer **503** `service_unavailable` instead of 401, so an outage at the key endpoint does not sign users out. Clients should retry a 503 and only treat a 401 as "signed out". A token whose key id is not in the JWKS is still 401.
 
@@ -141,7 +141,7 @@ Locally, `npm run token` signs an HS256 token with `AUTH_JWT_SECRET` (needs `APP
 
 ### Sign in providers
 
-Sign in with Apple and Google are configured on the Cognito user pool in `template.yaml` (Phase 2 of the plan). One-time setup outside the repo: enable Sign in with Apple on the app's identifier in the Apple Developer account, and create the OAuth clients in Google Cloud.
+Sign in with Apple and Google will be added to the Cognito user pool in `template.yaml` as identity providers when the iOS app moves to Cognito (not there yet). One-time setup outside the repo: enable Sign in with Apple on the app's identifier in the Apple Developer account, and create the OAuth clients in Google Cloud.
 
 `GET /v1/config` and `GET /v1/health` are public; everything under `/v1/trips` and `/v1/me` requires a token.
 
@@ -180,8 +180,8 @@ Bearer token -> verifier -> { issuer, subject, email? }
              -> routes (trips, /v1/me)
 ```
 
-- **Provisioning is automatic.** The first authenticated request for an unknown `(issuer, subject)` creates the user (and copies the token's `email`, if any). It is safe under concurrent first requests: one user is created, the others pick it up. Each identity has an owner item (`IDENTITY#<issuer>#<subject>` / `OWNER`, holding the user id); the first request writes it together with the user's profile and identity items in one DynamoDB transaction, on the condition that it does not exist yet. A request that loses the race has its whole transaction cancelled (none of its items is written) and returns the winner's user id. Lookups are one strongly consistent `GetItem` on that key, so a user just created is found at once.
-- Only `iss`, `sub` and optionally `email` are read from the token, never provider-specific claims, so every sign-in method on the user pool (Apple, Google, email) needs no code. The subject is opaque (1-255 characters).
+- **Provisioning is automatic.** The first authenticated request for an unknown `(issuer, subject)` creates the user (and copies the token's verified `email`, if any). It is safe under concurrent first requests: one user is created, the others pick it up. Each identity has an owner item (`IDENTITY#<issuer>#<subject>` / `OWNER`, holding the user id); the first request writes it together with the user's profile and identity items in one DynamoDB transaction, on the condition that it does not exist yet. A request that loses the race has its whole transaction cancelled (none of its items is written) and returns the winner's user id. Lookups are one strongly consistent `GetItem` on that key, so a user just created is found at once.
+- Only `iss`, `sub` and optionally `email` are read from the token, never provider-specific claims, so every sign-in method on the user pool (Apple, Google, email) needs no code. The email is kept only when `email_verified` is `true` (or the string `"true"`, as Sign in with Apple sends it), so an unverified address never lands on an account or matches an admin export. The user pool also keeps the old email until a changed one is verified. The subject is opaque (1-255 characters).
 - Accounts are **never linked by email** (an unverified email would allow account takeover). Linking a second identity to a user is a future, explicit action.
 - Storage: one DynamoDB table holds users, identities (in the user's partition, plus the owner item above keyed by `(issuer, subject)`), trips and devices; see `src/infrastructure/dynamo/`. No code reads the `GSI1` index any more.
 
@@ -233,10 +233,11 @@ One-time setup for the AWS account the SAM stack deploys to (`eu-north-1`).
 
 - GitHub Actions OIDC provider. No access keys are stored anywhere.
 - `imontour-github-deploy`: assumed by GitHub Actions only on that project's trigger (see below). It can only run change sets on `imontour-api-*` stacks, write to the artifacts bucket, and pass the execution role to CloudFormation.
-- `imontour-cfn-execution`: the role CloudFormation uses (`sam deploy --role-arn`) to create Lambda, DynamoDB, API Gateway, Cognito, logs and `imontour-api-*` function roles. Every function role it creates must carry the `imontour-api-function-boundary` permissions boundary (DynamoDB on `imontour-*` tables, logs, X-Ray). Only `AWSLambdaBasicExecutionRole` and `AWSXRayDaemonWriteAccess` may be attached, and roles may only be passed to Lambda. So a deploy from `develop` cannot create an admin role. **`template.yaml` must set `Globals.Function.PermissionsBoundary`** to the stack output `FunctionBoundaryArn`, or deploys fail.
+- `imontour-cfn-execution`: the role CloudFormation uses (`sam deploy --role-arn`) to create Lambda, DynamoDB, API Gateway, Cognito, logs and `imontour-api-*` function roles. Every function role it creates must carry the `imontour-api-function-boundary` permissions boundary (DynamoDB on `imontour-*` tables, logs, X-Ray, and reading SSM parameters under `/imontour/`). Only `AWSLambdaBasicExecutionRole` and `AWSXRayDaemonWriteAccess` may be attached, and roles may only be passed to Lambda. So a deploy from `develop` cannot create an admin role. **`template.yaml` must set `Globals.Function.PermissionsBoundary`** to the stack output `FunctionBoundaryArn`, or deploys fail.
+- `imontour-cfn-execution` may also set up log delivery (`logs:CreateLogDelivery` and friends, which take no resource ARN), which the HTTP API's access logs need.
 - An artifacts bucket that deletes objects after 30 days. Use it as `s3_bucket` in `samconfig.toml` instead of `resolve_s3`.
 
-Deployed in all three projects (2026-12-11). To deploy or update it in one project (safe to re-run):
+Deployed in all three projects (2026-12-11). **Re-run it in each project before the first app deploy**: the SSM read in the boundary and the log-delivery permissions were added after that (Phase 2.1). To deploy or update it in one project (safe to re-run):
 
 ```sh
 scripts/aws-bootstrap.sh <dev|staging|prod>
@@ -259,6 +260,10 @@ It creates the CloudFormation service role `imontour-guardrails-cfn`, the stack 
 ## Deploying
 
 Deploys go through CloudFormation: `sam deploy` with the stack `imontour-api-<env>` and the role from that project's bootstrap stack, from GitHub Actions on the environment's trigger (`develop`, `staging`, `v*` tags). This is being built in Phases 2 and 6 of the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md); nothing is deployed yet.
+
+[`template.yaml`](template.yaml) takes one parameter, `Stage` (`dev`, `staging` or `prod`), and creates per stage: the table `imontour-<stage>` (provisioned capacity inside the free tier: dev and staging 5 RCU/5 WCU, prod 15/15, GSI1 included; retained if the stack is deleted, deletion protection in prod), the Cognito user pool and iOS client (retained), the HTTP API `imontour-<stage>-api` with the Cognito JWT authorizer, stage throttling (dev/staging 10 rps burst 20, prod 50 rps burst 100) and access logs, four functions `imontour-<stage>-{trips,users,system,admin}` (Node 22, arm64, 256 MB, esbuild bundles of `src/handlers/*.ts`), and 14-day log groups. Health, config and admin export are public at the gateway (admin checks its own key). Secrets are SecureString parameters under `/imontour/<stage>/`, read at cold start: the users function may read only `apple/*` and `apns/*`, the admin function only `admin-api-key`. The handlers in `src/handlers/` arrive in Phase 3, so `sam build` works from then on; `sam validate --lint` works now.
+
+[`samconfig.toml`](samconfig.toml) holds one section per environment: stack `imontour-api-<env>`, Region `eu-north-1`, the local `aws login` profile `imontour-<env>`, and that project's artifacts bucket and `imontour-cfn-execution` role (from its `imontour-bootstrap` stack outputs). Staging and prod show the change set and ask before applying it; dev applies straight away. Once the handlers exist: `sam build && sam deploy --config-env dev`. `sam validate` (lint on by default) checks the template now.
 
 The previous setup (Vercel functions, Supabase Postgres, `npm run migrate`) is retired; its files are in [`graveyard/vercel/`](graveyard/vercel/README.md) and [`graveyard/supabase/`](graveyard/supabase/README.md), and the old deploy steps are in git history (this README at commit `b422991`). The Supabase project itself still exists but nothing deploys to it.
 
@@ -380,13 +385,14 @@ src/
   env.ts, uuid.ts     environment validation, shared UUID pattern
   openapi.ts, bruno.ts, collection.ts, legalPages.ts   generators
 api/                  Lambda entry points (trips, users, system)
-template.yaml         SAM template (the app's AWS resources)
+template.yaml         SAM template (the app's AWS resources: table, user pool, HTTP API, functions, logs)
+samconfig.toml        SAM CLI settings per environment (stack, profile, bucket, deploy role)
 bootstrap.yaml        per-project deploy identity (OIDC, roles, artifacts bucket)
 infra/aws/            per-project cost guardrails stack
 scripts/              aws-bootstrap.sh, aws-guardrails.sh, token, generate-openapi, generate-collection, build-legal
 config/               remote-config.json
 env/                  per-environment variable templates
-graveyard/            retired Vercel and Supabase files (inert, see their READMEs)
+graveyard/            retired Vercel, Supabase and Terraform-skeleton files (inert, see their READMEs)
 test/                 vitest suites
 openapi.yaml          generated API description
 bruno/                generated Bruno workspace with the API collection and environments (npm run collection)

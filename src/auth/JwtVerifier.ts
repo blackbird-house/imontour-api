@@ -88,13 +88,16 @@ export class JwtVerifier implements IdentityVerifier {
       throw new UnauthorizedError()
     }
 
-    const { sub, iss, email } = payload
+    const { sub, iss, email, email_verified: emailVerified } = payload
     if (typeof iss !== 'string' || typeof sub !== 'string' || sub === '' || sub.length > MAX_SUBJECT_LENGTH) {
       throw new UnauthorizedError()
     }
 
     const identity: Identity = { issuer: iss, subject: sub }
-    if (typeof email === 'string' && email !== '' && email.length <= MAX_EMAIL_LENGTH) {
+    // Only a verified email is kept: an unverified one could name someone else's address (the admin
+    // export finds users by email). Sign in with Apple sends email_verified as the string "true".
+    const verified = emailVerified === true || emailVerified === 'true'
+    if (verified && typeof email === 'string' && email !== '' && email.length <= MAX_EMAIL_LENGTH) {
       identity.email = email
     }
     return identity
