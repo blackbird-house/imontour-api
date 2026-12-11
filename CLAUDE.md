@@ -44,10 +44,10 @@ The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and fol
 
 ## Current stage
 
-- `serverless`: phases 0–3 merged into `develop` (#47): Postgres and Vercel removed, `template.yaml` as the deployment source, the routes on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono gone, and an architecture test enforcing the layers. `serverless/4` is done; its subtasks 8 (newest-first trips) and 9 (the email-lookup index) stay deferred until the owner decides on an index. DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
+- `serverless`: phases 0–3 merged into `develop` (#47): Postgres and Vercel removed, `template.yaml` as the deployment source, the routes on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono gone, and an architecture test enforcing the layers. Indexes are decided ([ADR 0002](docs/adr/0002-dynamodb-sort-orders.md)): `serverless/8` adds `lsi1` to `template.yaml` before the first dev deploy (`serverless/6`), and `serverless/4.8` (newest-first trips) and `4.9` (the `EMAIL#` lookup item) are open again, so `serverless/4` is back in progress. DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
 - `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9), and session handling with the app team (10).
 - `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 (the reminder scheduler, retention, announcements) are specified.
-- `chat`, `follow`: open questions answered (`docs/chat/decisions.md`, `docs/follow/decisions.md`); `chat/1` and `follow/1` stay in progress until the reply is confirmed with the app team and the questions left open (chat 2: scanning and the illegal-content process; follow 4: the invite-link domain) are settled. The other tasks are rewritten for DynamoDB (single table, no index by default, S3 for media, AppSync Events for live events); the index, capacity, bucket and AppSync choices they need are owner decisions.
+- `chat`, `follow`: open questions answered (`docs/chat/decisions.md`, `docs/follow/decisions.md`); `chat/1` and `follow/1` stay in progress until the reply is confirmed with the app team and the questions left open (chat 2: scanning and the illegal-content process; follow 4: the invite-link domain) are settled. The other tasks are rewritten for DynamoDB (single table, no index by default, S3 for media, AppSync Events for live events); the index and capacity questions are settled by ADRs 0002 and 0003; the bucket, AppSync and the other choices listed in #59 are still owner decisions.
 
 ## Documentation discovery
 
@@ -87,6 +87,11 @@ The layers and their import rules are in [`docs/architecture/layering.md`](docs/
 - The HTTP contract (Zod shapes and the OpenAPI operations that generate `openapi.yaml`) lives in `src/adapters/http/contract/`.
 - Only the composition root builds concrete adapters: `src/handlers/container.ts`, used by the Lambda entry points in `src/handlers/`.
 - `test/architecture.test.ts` checks these import rules over `src/` (described in layering.md); it runs with `npm test`.
+
+## DynamoDB data rules
+
+- One table, `pk`/`sk`, plus one local secondary index `lsi1` on (`pk`, `lsi1sk`), projection `KEYS_ONLY`, for ordered lists inside a partition. No global secondary index; a cross-partition lookup is a lookup item written with the record (`IDENTITY#…/OWNER`, `EMAIL#<normalised>`). See [ADR 0002](docs/adr/0002-dynamodb-sort-orders.md).
+- The table stays on provisioned capacity inside the free shares (dev 5/5, staging 5/5, prod 15/15) until `chat/5` measures what a message costs; the owner then chooses between rebalancing and on-demand for prod before chat ships. See [ADR 0003](docs/adr/0003-dynamodb-write-capacity-for-chat.md).
 
 ## Testing
 

@@ -1,10 +1,10 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # DynamoDB write capacity once chat exists
 
-**Proposed, waiting on the owner.** Nothing in this ADR is decided until the owner picks an option and the status becomes `accepted`. In the chat tasks this question is called **D2**.
+Accepted by the owner on 2026-12-11 ("Accept both" on PR #63): the recommendation below. In the chat tasks this question was called **D2**.
 
 ## Context
 
