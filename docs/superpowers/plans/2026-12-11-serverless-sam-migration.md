@@ -1,10 +1,10 @@
 # Serverless (SAM + API Gateway) Migration Plan
 
-> **Superseded 2026-12-11** by [`2026-12-11-aws-terraform-migration.md`](2026-12-11-aws-terraform-migration.md): infrastructure moves to Terraform + Terragrunt, everything in code. Kept for its app-code details (Phase 3).
+> **Current plan (2026-12-11):** CloudFormation/SAM now. Moving the infrastructure to Terraform + Terragrunt comes later: see [`2026-12-11-aws-terraform-migration.md`](2026-12-11-aws-terraform-migration.md) (not scheduled).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Read first:** `docs/aws-account-setup.md` (account layout, guardrails, bootstrap stack) and the repo `CLAUDE.md` (zero-spend rule, help level HIGH). Where they disagree with this plan, they win.
+> **Read first:** `docs/aws-account-setup.md` (account layout, guardrails, bootstrap stack) and the repo `CLAUDE.md` ($10/month spend cap, everything in code, help level HIGH). Where they disagree with this plan, they win.
 
 **Goal:** Deploy the API to AWS from one `template.yaml` (SAM, deployed by CloudFormation). API Gateway routes each request straight to a plain Lambda handler. No Hono, no Vercel, no Supabase, no Terraform. Stay inside AWS's free allowances wherever they fit. **Spend cap: $10 per month in total across dev, staging and prod** (decided 2026-12-11, replaces the $0.01 zero-spend rule); the $120 Free plan credit covers what isn't free until 2027-06-08.
 
@@ -19,7 +19,7 @@
 | AWS CLI | ✅ v2.43.4 installed (`~/.local/bin/aws`) |
 | AWS account | ✅ **New AWS experience**, Free plan, $120 credits, ends 2027-06-08. Three projects (= accounts) in eu-north-1: `imontour-dev` 534918083922, `imontour-staging` 201333676512, `imontour-prod` 482089531118. CLI profiles via `aws login --profile imontour-<env>` (the default profile has no session) |
 | Guardrails | ✅ `imontour-<env>-guardrails` stacks + $0.01 budgets in all three (`scripts/aws-guardrails.sh`) |
-| Deploy plumbing | 🟡 `bootstrap.yaml` (CFN service role, artifacts bucket, function permissions boundary, GitHub OIDC deploy role): deployed in dev with an older role; staging/prod pending (setup doc Phase 4) |
+| Deploy plumbing | ✅ `bootstrap.yaml` deployed with the scoped roles in all three projects by `scripts/aws-bootstrap.sh <env>`; each deploy role trusts only its own trigger (dev `develop`, staging `staging`, prod `v*` tags) |
 | SAM CLI | ❌ not installed (Homebrew 7.0.11 is available) |
 | Docker | ✅ 29.9.1 (needed for `sam local` and DynamoDB Local) |
 | Node | ✅ 22.19.0 |
@@ -45,7 +45,7 @@ Not used: NAT Gateway, VPC Lambdas, RDS, provisioned concurrency, X-Ray active t
 
 ## Global constraints
 
-- Branch from `develop` (`feature/serverless-sam`). Commit locally after each task. **Do not push** and do not open a PR until asked.
+- Branch from `develop` (`feature/serverless-sam`). **Do not commit, push or open a PR unless the user says so** (leave each task's changes uncommitted for review).
 - Update the README in the same change as any script, env or layout change.
 - The domain layer (`src/domain/**`) and the Dynamo adapters do not change, except where a task says so.
 - The wire format and the error envelope `{ error: { code, message } }` stay byte-compatible with today's `openapi.yaml`, so the iOS app needs no change except the auth issuer.
@@ -57,9 +57,9 @@ Not used: NAT Gateway, VPC Lambdas, RDS, provisioned concurrency, X-Ray active t
 
 Accounts, logins, guardrails and bootstrap follow `docs/aws-account-setup.md` (IAM Identity Center is blocked on the new AWS experience). Left for this plan:
 
-- [ ] **0.1 Install SAM CLI:** `brew install aws/tap/aws-sam-cli`, then `sam --version`.
-- [ ] **0.2** Setup doc Phase 4 finished: `bootstrap.yaml` deployed (scoped role) in all three projects; outputs recorded.
-- [ ] **0.3 Raise the spend cap from $0 to $10 per month in total (all three projects together).** API Gateway is the first thing we pay for, so the zero-spend rule changes before Phase 2:
+- [x] **0.1 Install tools:** (done 2026-12-11: SAM CLI 1.174.1, sops 3.13.3, age 1.4.0) `brew install aws/tap/aws-sam-cli sops age`, then `sam --version` (ask the user before installing).
+- [x] **0.2** (done 2026-12-11) Setup doc Phase 4 finished: `bootstrap.yaml` deployed (scoped role) in all three projects; outputs recorded.
+- [x] **0.3** (done 2026-12-11: CLAUDE.md, budgets $2/$2/$6 updated in all three projects, docs) **Raise the spend cap from $0 to $10 per month in total (all three projects together).** API Gateway is the first thing we pay for, so the zero-spend rule changes before Phase 2:
   - `CLAUDE.md`: replace "zero spend" / "budget alerts at $0.01" with a $10/month cap in total across the three projects. Free options are still preferred; anything that pushes the forecast past $10 still needs the user's OK first.
   - `scripts/aws-guardrails.sh`: give each project its share of the $10 as its `BudgetLimit`: **dev $2, staging $2, prod $6** (prod gets most of the real traffic). Take the amount as a script argument instead of hard-coding it. Alert on actual cost (before credits) above 80% of the share and forecast above 100%. Keep one early-warning notification at the first $0.50 actual, so the first real charge is still visible. Re-run the script for dev, staging and prod (it updates the existing budgets).
   - Each project can only see its own costs (budgets can't add up across projects on the new AWS experience), so the per-project shares are what keep the total under $10. The owner login can see the combined total in AWS Settings → Billing → Cost by project.
@@ -68,14 +68,20 @@ Accounts, logins, guardrails and bootstrap follow `docs/aws-account-setup.md` (I
 
 ## Phase 1: Clean baseline (make `tsc` and `vitest` green)
 
-- [ ] **1.1** Delete the dead Hono/Supabase/Postgres code: `src/app.ts`, `src/server.ts`, `src/lifecycle.ts`, `src/deps.ts` (replaced in Phase 3), `src/routes/`, `src/errors.ts`, `src/http/validation.ts`, `src/http/cursor.ts` (duplicates `domain/shared/Cursor.ts`), `scripts/migrate.ts`, `scripts/db-browse.ts`, `scripts/build-lambda.ts`, `supabase/`, `db/`, `vercel.json`, `api/index.ts`.
-- [ ] **1.2** Delete tests for removed code (`test/auth/supabaseAdmin`, `test/db/migrate`, `test/repo/*` Postgres, `test/helpers/db.ts`, `test/domain/summary`). Keep a list of the behaviours they covered (ETag, cursor, body limit, 412/428, cascade delete) so Phase 3 can port them.
-- [ ] **1.3** Remove deps: `@hono/node-server`, `@hono/vercel`, `@electric-sql/pglite*`, `supabase`. Remove scripts: `dev`, `db:*`, `supabase:*`, `migrate`, `local`.
-- [ ] **1.4** `npx tsc --noEmit` is clean. Commit.
+- [x] **1.1** Delete the dead Hono/Supabase/Postgres code: `src/app.ts`, `src/server.ts`, `src/lifecycle.ts`, `src/deps.ts` (replaced in Phase 3), `src/routes/`, `src/errors.ts`, `src/http/validation.ts`, `src/http/cursor.ts` (duplicates `domain/shared/Cursor.ts`), `scripts/migrate.ts`, `scripts/db-browse.ts`, `scripts/build-lambda.ts`, `supabase/`, `db/`, `vercel.json`, `api/index.ts`.
+- [x] **1.2** Delete tests for removed code (`test/auth/supabaseAdmin`, `test/db/migrate`, `test/repo/*` Postgres, `test/helpers/db.ts`, `test/domain/summary`). Keep a list of the behaviours they covered (ETag, cursor, body limit, 412/428, cascade delete) so Phase 3 can port them.
+- [x] **1.3** Remove deps: `@hono/node-server`, `@hono/vercel`, `@electric-sql/pglite*`, `supabase`. Remove scripts: `dev`, `db:*`, `supabase:*`, `migrate`, `local`.
+- [x] **1.4** `npx tsc --noEmit` is clean. Commit (only when the user says so).
+
+Phase 1 done 2026-12-11 (uncommitted): `tsc`, `eslint`, `prettier --check`, `vitest` (118 passed, 30 skipped: the remote-only `test/api` suite), `openapi:check`, `collection:check` and `legal:check` all pass. Also done in this phase:
+- `src/openapi.ts` builds the spec from the new app (`src/application/App.ts`); the old route definitions moved to `src/application/contract/` so `openapi.yaml` is unchanged (one sentence about Supabase dropped).
+- Supabase config, migrations and its MCP entry moved to `graveyard/supabase/`; `docker-compose.yml`, `docker/` and the CI Postgres service removed.
+- `env/*.env.example` describe DynamoDB + Cognito; `npm run token` signs HS256 with `AUTH_JWT_SECRET`; `test/api` runs only against an opt-in remote server until Phase 4.
+- Removed tests and what they covered: `docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md`.
 
 ## Phase 2: `template.yaml` becomes the deployment source
 
-- [ ] **2.1** Delete `infra/` (Terraform/Terragrunt). Move its settings into `template.yaml`:
+- [ ] **2.1** Move the unused Terraform skeleton (`infra/modules/`, `infra/envs/`) to `graveyard/terraform-skeleton/` as reference for the later Terraform move. **Keep `infra/aws/guardrails.yaml`** (deployed guardrails). Move its settings into `template.yaml`:
   - `Parameters`: `Stage` (`dev`|`prod`), `AppleTeamId`, …, plus SSM paths for secrets.
   - `Globals.Function`: `PermissionsBoundary` = bootstrap `FunctionBoundaryArn` output (required by the deploy role), `Runtime: nodejs22.x`, `Architectures: [arm64]`, `MemorySize: 256`, `Timeout: 10`, `Tracing: PassThrough`, env `APP_ENV`, `DYNAMODB_TABLE: !Ref Table`, `NODE_OPTIONS: --enable-source-maps`.
   - `Metadata: BuildMethod: esbuild` per function (`Target: es2022`, `Format: esm`, `OutExtension: .js=.mjs`, `Sourcemap: true`, `External: ['@aws-sdk/*']` because the runtime already has SDK v3).
@@ -87,38 +93,58 @@ Accounts, logins, guardrails and bootstrap follow `docs/aws-account-setup.md` (I
 - [ ] **2.2** Add `samconfig.toml` with `[dev]`, `[staging]`, `[prod]`: stack `imontour-api-<stage>`, region `eu-north-1`, `profile = imontour-<env>`, `s3_bucket` and `role_arn` from that project's bootstrap outputs (CloudFormation can't act with an `aws login` session, so `--role-arn` is required), `capabilities = CAPABILITY_IAM`, `confirm_changeset = true` for staging and prod.
 - [ ] **2.3** `sam validate --lint` passes (cfn-lint). Commit.
 
-## Phase 3: Replace Hono with plain Lambda handlers
+## Phase 3: Replace Hono with plain Lambda handlers, and make the layers hexagonal
+
+The Phase 1 review (2026-12-11) found the code only partly follows hexagonal architecture: dependencies point inward and DynamoDB sits behind ports, but the domain has no behaviour (rules live in Zod schemas, the DynamoDB adapter and an HTTP route), the layer names are misleading (`domain/*Service` are use cases, `application/` is the HTTP adapter), HTTP and DynamoDB terms leak into the domain, and wiring is duplicated between `App.ts` and `api/*.ts`. Phase 3 rewrites the HTTP side anyway, so it fixes the layers in the same pass. Pragmatic hexagonal, not full DDD: this API stores and versions documents the app validates, so no aggregates or value objects beyond what a rule needs.
+
+Dependency rule: `domain` imports nothing; `application` imports only `domain`; `adapters` import `application`/`domain` plus their framework (AWS SDK, `jose`, Zod); `handlers` (composition root) import everything. Enforced by a test (3.11).
 
 Target layout:
 
 ```
 src/
-  domain/           (unchanged)
-  infrastructure/   (unchanged; + SsmConfig if needed)
-  application/
-    http/
-      event.ts        // types: APIGatewayProxyEventV2WithJWTAuthorizer helpers
-      response.ts     // json(status, body, headers), noContent(), etag helpers
-      errors.ts       // DomainError → {error:{code,message}} + status; ZodError → 422
-      body.ts         // parse JSON, 415 on wrong content-type, 413 above 1 MB, base64 aware
-      auth.ts         // userIdFromEvent(): read jwt claims (iss, sub) → IdentityRepository.resolveUserId
-      handler.ts      // defineRoutes({ 'GET /v1/trips': fn, ... }) → (event) => response, with error mapping + request id + log
-    routes/
-      trips.ts  me.ts  devices.ts  health.ts  config.ts  admin.ts   // pure functions (deps, event) → result
-    contract/
-      schemas.ts      // zod schemas (moved from src/schemas, .openapi() metadata kept)
-      operations.ts   // operation registry: method, path, schemas, responses (the OpenAPI source)
+  domain/                 pure: entities, rules, domain errors. No I/O, no Zod, no HTTP/DynamoDB terms
+    trips/  Trip.ts (summarize, revision rule), errors
+    users/  User.ts, Identity.ts
+    devices/
+  application/            use cases + the ports they need (driven ports live here)
+    trips/  ListTrips, GetTrip, CreateTrip, ReplaceTrip, RenameTrip, DeleteTrip, TripRepository (port)
+    users/  GetMe, UpdateMe, DeleteAccount (deletes data, then provider cleanup + Apple revoke via ports), UserRepository, IdentityRepository
+    admin/  ExportUserData, UserExportReader (port)
+    ports/  IdentityVerifier, IdentityProviderAdmin, AppleTokenRevoker, HealthCheck, RemoteConfigSource, Clock, IdGenerator
+    shared/ PageRequest/Page (opaque cursor string; adapter owns its encoding)
+  adapters/
+    http/                 driving adapter: API Gateway events in, responses out
+      event.ts  response.ts  errors.ts  body.ts  auth.ts  handler.ts
+      routes/  trips.ts  me.ts  devices.ts  health.ts  config.ts  admin.ts
+      contract/  schemas.ts (Zod + .openapi() metadata, moved from src/schemas)  operations.ts (OpenAPI source)
+    dynamo/               driven: repositories, export reader, health check, cursor encoding
+    auth/                 driven: JwtVerifier, AppleTokenRevoker, Noop/Cognito IdentityProviderAdmin
+    config/               driven: FileRemoteConfigSource
   handlers/
-    trips.ts users.ts system.ts admin.ts   // cold-start wiring: build deps once, export handler
+    container.ts          one factory: buildDeps(config) → use cases; buildHttp(deps) → shared middleware
+    trips.ts users.ts system.ts admin.ts   cold-start wiring: buildDeps once, export handler
 ```
 
-- [ ] **3.1 Write the HTTP kit** (`application/http/*`) test-first. Fixtures are fake `APIGatewayProxyEventV2` events. Cover: JSON parse error → 400; wrong content type → 415; body > 1 MB → 413; zod error → 422 naming the field; unknown routeKey → 404; thrown domain errors map to today's status codes; `x-request-id` echoed (from `requestContext.requestId`).
+- [ ] **3.1 Write the HTTP kit** (`adapters/http/*`) test-first. Fixtures are fake `APIGatewayProxyEventV2` events. Cover: JSON parse error → 400; wrong content type → 415; body > 1 MB → 413; zod error → 422 naming the field; unknown routeKey → 404; thrown domain errors map to today's status codes; `x-request-id` echoed (from `requestContext.requestId`).
 - [ ] **3.2 Auth:** with the API Gateway authorizer, the handler only reads `event.requestContext.authorizer.jwt.claims` and resolves `userId`. For `APP_ENV=local` only, `auth.ts` falls back to verifying the bearer itself with the existing `JwtVerifier` (`AUTH_JWT_SECRET`), because `sam local` does not run JWT authorizers. Production code never takes that path. Test both paths.
 - [ ] **3.3** Port routes one domain at a time: trips (list/create/get/replace/rename/delete, ETag, If-Match 412/428), me, devices, health, config, admin. Port the Phase 1.2 behaviour list as handler tests with an in-memory repository.
 - [ ] **3.4** `src/handlers/*.ts`: build deps outside the handler (cold start only). `handler = defineRoutes({...})`.
 - [ ] **3.5 OpenAPI without Hono:** `operations.ts` registers every route with `@asteasolutions/zod-to-openapi` (the library `@hono/zod-openapi` uses underneath). `npm run openapi` regenerates `openapi.yaml`. **Diff must be empty** against today's file, apart from the issuer text. Keep `openapi:check`, `collection`, `collection:check` (Bruno) on the new registry.
 - [ ] **3.6** Add a contract test: every `routeKey` in `template.yaml` exists in `operations.ts` and in a handler's route table, and the other way round. This stops template and code drifting apart.
-- [ ] **3.7** Remove `hono` and `@hono/zod-openapi` from dependencies. `grep -r hono src test scripts` is empty. Commit.
+- [ ] **3.7 Layers** (do before or with 3.3, one domain at a time): move use cases from `domain/*Service` to `application/<area>/`, ports next to the use cases that need them, implementations to `adapters/`. Split `src/auth/` into ports (`application/ports`) and adapters (`adapters/auth`).
+- [ ] **3.8 Rules into the domain and use cases**, with unit tests that need no AWS:
+  - Revision rule: the use case compares the stored revision with `If-Match`, so a stale write is decided in one place; the DynamoDB conditional write stays only as the race guard and maps to the same domain error.
+  - Trip summary (`summarize`) is computed by the domain, not called from the adapter.
+  - Document limits now only in Zod (`MAX_DESTINATIONS`, schema version) become domain checks; Zod keeps shape validation at the HTTP edge.
+  - Account deletion: `DeleteAccount` deletes the data, then calls `IdentityProviderAdmin` and `AppleTokenRevoker` (best effort, logged). The HTTP route only passes the Apple code through.
+- [ ] **3.9 No HTTP or DynamoDB terms in the domain:** "precondition required" becomes a use-case error (e.g. `RevisionRequired`) that the HTTP adapter maps to 428; `ifMatch` becomes `expectedRevision`; the cursor is an opaque string whose encoding (DynamoDB `LastEvaluatedKey`) lives in `adapters/dynamo`. `Clock` and `IdGenerator` ports replace `new Date()` / `randomUUID()` in adapters, so use cases are deterministic in tests.
+- [ ] **3.10 One composition root:** `handlers/container.ts` builds every dependency and the shared HTTP pipeline (request id, error mapping, body limit, auth) once; delete `src/application/App.ts` and `api/*.ts` duplication. Fix the drift it caused: the admin export route gets its own handler (`AdminFunction`, Phase 2), and devices are either wired to routes or `DynamoDeviceRepository` is deleted (decide with the user: the iOS push work in Task Master tag `push` may need it).
+- [ ] **3.11 Architecture test:** a vitest test reads every import in `src/` and fails if `domain` imports anything outside `domain`, if `application` imports `adapters`/`handlers` or a framework (`@aws-sdk/*`, `jose`, `zod`), or if `adapters` import `handlers`.
+- [ ] **3.12 Fix the two trip-list bugs** in `DynamoTripRepository.list` (pre-existing), test-first on DynamoDB Local (Phase 4.1 provides it; write the tests here, run them once it exists) or with a fake DynamoDB client:
+  - **Pagination skips one trip per page:** it queries `Limit: limit + 1` and returns `limit`, but the cursor is DynamoDB's `LastEvaluatedKey`, which points past the extra item, so that item is never returned. Fix: query `Limit: limit` and use `LastEvaluatedKey` as is (or build the cursor from the last returned item). Test: 5 trips, page size 2 → 2 + 2 + 1, every id exactly once.
+  - **Not newest-first across pages:** items come back in `sk` (trip id) order and are only sorted within the page. Fix: a sort key ordered by `updatedAt` (e.g. a GSI with `sk = TRIP#<updatedAt>#<id>` on the user partition, maintained on every write) and query it with `ScanIndexForward: false`. Check the GSI fits the free tier capacity (provisioned within 25 RCU/WCU total, see the cost rule in `CLAUDE.md`). Test: update an old trip and it comes first on page 1.
+- [ ] **3.13** Remove `hono` and `@hono/zod-openapi` from dependencies. `grep -r hono src test scripts` is empty. Commit (only when the user says so).
 
 ## Phase 4: Local development
 
@@ -129,10 +155,10 @@ src/
 
 ## Phase 5: Deploy dev and verify
 
-- [ ] **5.1** Create SSM parameters (`/imontour/dev/apple/*`, `/imontour/dev/admin-api-key`) as SecureString.
+- [ ] **5.1** Secrets live in the repo, encrypted: `secrets/<env>.enc.yaml` with SOPS + age (one age key for dev+staging, one for prod; private keys in the user's password manager). `scripts/aws-secrets.sh <env>` decrypts and writes them to SSM SecureString under `/imontour/<env>/…` (standard tier, AWS-managed `aws/ssm` key: free). A check fails if a file under `secrets/` is not encrypted. Nothing typed into the console.
 - [ ] **5.2** `npm run deploy:dev`. Record outputs.
 - [ ] **5.3** Run `test/api/contract.test.ts` against the deployed URL with a real Cognito token (create a test user with `aws cognito-idp admin-create-user`). Check that 401 comes from API Gateway without a Lambda invocation.
-- [ ] **5.4** Check cost settings in the console: table shows Provisioned 25/25 in total, log retention is 14 days, API throttling is set, budget alerts are on.
+- [ ] **5.4** Check cost settings with the CLI (not the console): table shows Provisioned 25/25 in total, log retention is 14 days, API throttling is set, budget alerts are on.
 
 ## Phase 6: CI and docs
 
