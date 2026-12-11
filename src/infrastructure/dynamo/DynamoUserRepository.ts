@@ -197,7 +197,7 @@ export class DynamoUserRepository implements UserRepository {
         if ((err as { name?: string }).name !== 'TransactionCanceledException') throw err
         const delay = Math.random() * BASE_DELAY_MS * 2 ** attempt
         if (attempt >= MAX_BATCH_RETRIES || this.now() + delay > deadline) {
-          throw new Error(`Account deletion incomplete: transaction cancelled after ${attempt} retries`)
+          throw new Error(`Account deletion incomplete: transaction cancelled after ${attempt} retries`, { cause: err })
         }
         await this.sleep(delay)
       }
