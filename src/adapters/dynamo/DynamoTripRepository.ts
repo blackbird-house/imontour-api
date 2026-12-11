@@ -1,14 +1,13 @@
 /**
- * DynamoDB adapter for TripRepository.
- * Infrastructure layer — imports AWS SDK, implements domain port.
+ * DynamoDB adapter for the TripRepository port.
+ * The list cursor is DynamoDB's resume key, encoded by ./cursor.ts; callers only see an opaque string.
  */
 
-import { randomUUID } from 'node:crypto'
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
-import { StaleRevisionError, DuplicateTripError } from '../../domain/shared/errors.js'
-import { encodeCursor, decodeCursor, type Cursor } from './cursor.js'
-import { summarize, type Destination, type Trip, type TripInput, type TripSummary } from '../../domain/trips/Trip.js'
-import type { Page } from '../../application/shared/Page.js'
+import { InvalidCursorError, type Page, type PageRequest } from '../../application/shared/Page.js'
+import { DuplicateTripError, StaleRevisionError } from '../../domain/trips/errors.js'
+import type { Destination, Trip, TripInput } from '../../domain/trips/Trip.js'
+import { decodeCursor, encodeCursor } from './cursor.js'
 import type { TripRepository } from '../../application/trips/TripRepository.js'
 import { tableKeys, type DynamoDb } from './client.js'
 
@@ -42,8 +41,9 @@ export class DynamoTripRepository implements TripRepository {
     private readonly tableName: string,
   ) {}
 
-  async list(userId: string, { limit, cursor }: { limit: number; cursor?: Cursor }): Promise<Page<TripSummary>> {
-    const startKey = cursor ? decodeCursor(cursor) : undefined
+  async list(userId: string, { limit, cursor }: PageRequest): Promise<Page<Trip>> {
+    const startKey = cursor === undefined ? undefined : decodeCursor(cursor)
+    if (startKey === null) throw new InvalidCursorError()
 
     const result = await this.db.send(
       new QueryCommand({
@@ -71,38 +71,40 @@ export class DynamoTripRepository implements TripRepository {
     // Order within the page is unchanged (newest first); ordering across pages is a separate bug.
     const page = [...pageItems].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
 
-    return {
-      items: page.map((i) =>
-        summarize({ id: i.tripId, name: i.name, updatedAt: i.updatedAt, destinations: i.destinations }),
-      ),
-      nextCursor,
-    }
+    return { items: page.map(itemToTrip), nextCursor }
   }
 
   async get(userId: string, tripId: string): Promise<Trip | null> {
+    return this.read(userId, tripId, false)
+  }
+
+  async getLatest(userId: string, tripId: string): Promise<Trip | null> {
+    return this.read(userId, tripId, true)
+  }
+
+  private async read(userId: string, tripId: string, consistent: boolean): Promise<Trip | null> {
     const result = await this.db.send(
       new GetCommand({
         TableName: this.tableName,
         Key: { pk: tableKeys.userPk(userId), sk: tableKeys.tripSk(tripId) },
+        ...(consistent ? { ConsistentRead: true } : {}),
       }),
     )
     return result.Item ? itemToTrip(result.Item as TripItem) : null
   }
 
-  async create(userId: string, input: TripInput): Promise<Trip> {
-    const id = input.id ?? randomUUID()
-    const now = new Date().toISOString()
+  async create(userId: string, trip: Trip): Promise<void> {
     const item: TripItem = {
       pk: tableKeys.userPk(userId),
-      sk: tableKeys.tripSk(id),
-      tripId: id,
+      sk: tableKeys.tripSk(trip.id),
+      tripId: trip.id,
       userId,
-      schemaVersion: input.schemaVersion,
-      name: input.name ?? null,
-      revision: 1,
-      destinations: input.destinations,
-      updatedAt: now,
-      createdAt: now,
+      schemaVersion: trip.schemaVersion,
+      name: trip.name,
+      revision: trip.revision,
+      destinations: trip.destinations,
+      updatedAt: trip.updatedAt,
+      createdAt: trip.updatedAt,
     }
     try {
       await this.db.send(
@@ -116,11 +118,16 @@ export class DynamoTripRepository implements TripRepository {
       if ((err as { name?: string }).name === 'ConditionalCheckFailedException') throw new DuplicateTripError()
       throw err
     }
-    return itemToTrip(item)
   }
 
-  async replace(userId: string, tripId: string, expectedRevision: number, input: TripInput): Promise<Trip | null> {
-    const now = new Date().toISOString()
+  async replace(
+    userId: string,
+    tripId: string,
+    expectedRevision: number,
+    input: TripInput,
+    updatedAt: Date,
+  ): Promise<Trip | null> {
+    const now = updatedAt.toISOString()
     try {
       const result = await this.db.send(
         new UpdateCommand({
@@ -150,8 +157,14 @@ export class DynamoTripRepository implements TripRepository {
     }
   }
 
-  async rename(userId: string, tripId: string, name: string | null, expectedRevision?: number): Promise<Trip | null> {
-    const now = new Date().toISOString()
+  async rename(
+    userId: string,
+    tripId: string,
+    name: string | null,
+    updatedAt: Date,
+    expectedRevision?: number,
+  ): Promise<Trip | null> {
+    const now = updatedAt.toISOString()
     const condition =
       expectedRevision !== undefined ? 'attribute_exists(pk) AND revision = :rev' : 'attribute_exists(pk)'
     const values: Record<string, unknown> = { ':name': name, ':one': 1, ':now': now }

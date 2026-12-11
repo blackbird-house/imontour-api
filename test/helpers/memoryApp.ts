@@ -13,6 +13,10 @@ import type { PushMessage, PushResult, PushTarget } from '../../src/domain/devic
 import type { Identity, User } from '../../src/domain/users/User.js'
 import type { UserRepository } from '../../src/application/users/UserRepository.js'
 import { UserService } from '../../src/application/users/UserService.js'
+import { createTripUseCases } from '../../src/application/trips/TripUseCases.js'
+import { randomIds } from '../../src/adapters/system/randomIds.js'
+import { systemClock } from '../../src/adapters/system/systemClock.js'
+import { MemoryTripRepository } from './fakePorts.js'
 
 export const TEST_PUSH_TOPIC = 'com.test.imontour'
 export const TEST_PUSH_TOPIC_STAGING = 'com.test.imontour.staging'
@@ -69,6 +73,7 @@ export function createMemoryApp(options: MemoryAppOptions = {}) {
   const users = new Map<string, User>()
   const identities = new Map<string, string>() // subject → userId
   const devices = new MemoryDeviceRepository()
+  const trips = new MemoryTripRepository()
 
   const userRepo: UserRepository = {
     async get(id) {
@@ -112,7 +117,7 @@ export function createMemoryApp(options: MemoryAppOptions = {}) {
 
   const unused = new Proxy({}, { get: () => () => Promise.reject(new Error('not used in this test')) }) as never
   const deps: AppDeps = {
-    tripService: unused,
+    trips: createTripUseCases({ trips, clock: systemClock, ids: randomIds }),
     userService: new UserService(userRepo),
     userExports: unused,
     verifier: {
@@ -152,5 +157,5 @@ export function createMemoryApp(options: MemoryAppOptions = {}) {
     return app.request(path, { ...rest, headers, body: json === undefined ? rest.body : JSON.stringify(json) })
   }
 
-  return { app, deps, devices, tokenFor, userIdFor, request, sent, pushState }
+  return { app, deps, devices, trips, tokenFor, userIdFor, request, sent, pushState }
 }

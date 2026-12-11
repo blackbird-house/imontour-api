@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DynamoTripRepository } from '../../../src/adapters/dynamo/DynamoTripRepository.js'
-import { CURRENT_SCHEMA_VERSION } from '../../../src/domain/trips/Trip.js'
+import { randomUUID } from 'node:crypto'
+import { CURRENT_SCHEMA_VERSION, newTrip } from '../../../src/domain/trips/Trip.js'
 import { encodeCursor } from '../../../src/adapters/dynamo/cursor.js'
+import { InvalidCursorError } from '../../../src/application/shared/Page.js'
 import { FakeDynamo } from '../../helpers/fakeDynamo.js'
 
 const TABLE = 'imontour-test'
@@ -18,11 +20,12 @@ function useRepo(options?: ConstructorParameters<typeof FakeDynamo>[0]) {
 async function seed(count: number, userId = USER) {
   const ids: string[] = []
   for (let n = 1; n <= count; n++) {
-    const trip = await repo.create(userId, {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      name: `Trip ${n}`,
-      destinations: [],
-    })
+    const trip = newTrip(
+      randomUUID(),
+      { schemaVersion: CURRENT_SCHEMA_VERSION, name: `Trip ${n}`, destinations: [] },
+      new Date(),
+    )
+    await repo.create(userId, trip)
     ids.push(trip.id)
   }
   return ids
@@ -124,5 +127,29 @@ describe('DynamoTripRepository.list paging', () => {
     const page = await stubRepo.list(USER, { limit: 5 })
     expect(page.items).toEqual([])
     expect(page.nextCursor).toBe(encodeCursor(key))
+  })
+})
+
+describe('DynamoTripRepository cursor and reads', () => {
+  it.each(['', 'not-base64-json', Buffer.from('[1]').toString('base64url')])(
+    'throws InvalidCursorError for a cursor it did not issue (%j), without reading the table',
+    async (cursor) => {
+      await expect(repo.list(USER, { limit: 5, cursor })).rejects.toThrow(InvalidCursorError)
+      expect(db.sent).toEqual([])
+    },
+  )
+
+  it('reads with ConsistentRead only for getLatest', async () => {
+    const [id] = await seed(1)
+    db.sent.length = 0
+    expect(await repo.get(USER, id!)).toMatchObject({ id })
+    expect(await repo.getLatest(USER, id!)).toMatchObject({ id })
+    expect(db.sent.map((c) => c.input.ConsistentRead)).toEqual([undefined, true])
+  })
+
+  it('returns whole trips from list; the use case summarizes them', async () => {
+    await seed(1)
+    const page = await repo.list(USER, { limit: 5 })
+    expect(page.items[0]).toMatchObject({ schemaVersion: 1, revision: 1, destinations: [] })
   })
 })

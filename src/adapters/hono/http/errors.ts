@@ -1,18 +1,20 @@
 /**
  * HTTP error helpers and the global error handler.
- * Translates domain errors to HTTP responses.
- * Lives in the application layer — the domain never imports this.
+ * Translates domain and application errors to HTTP responses (same bodies as ../../http/errors.ts).
+ * Part of the temporary Hono adapter; the domain and application never import this.
  */
 
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { ZodError } from 'zod'
+import { InvalidCursorError } from '../../../application/shared/Page.js'
+import { NotFoundError } from '../../../domain/shared/errors.js'
 import {
   DuplicateTripError,
-  NotFoundError,
-  PreconditionRequiredError,
+  InvalidTripError,
+  RevisionRequiredError,
   StaleRevisionError,
-} from '../../../domain/shared/errors.js'
+} from '../../../domain/trips/errors.js'
 import { ServiceUnavailableError, UnauthorizedError } from '../../../application/ports/IdentityVerifier.js'
 
 export class HttpApiError extends Error {
@@ -87,8 +89,14 @@ export function errorHandler(err: Error, c: Context): Response {
       412,
     )
   }
-  if (err instanceof PreconditionRequiredError) {
-    return c.json({ error: { code: 'precondition_required', message: err.message } }, 428)
+  if (err instanceof RevisionRequiredError) {
+    return c.json({ error: { code: 'precondition_required', message: 'If-Match header is required' } }, 428)
+  }
+  if (err instanceof InvalidTripError) {
+    return c.json({ error: { code: 'unprocessable', message: err.message } }, 422)
+  }
+  if (err instanceof InvalidCursorError) {
+    return c.json({ error: { code: 'bad_request', message: 'cursor: invalid cursor' } }, 400)
   }
 
   // Hono / Zod.

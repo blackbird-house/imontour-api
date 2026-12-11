@@ -20,7 +20,7 @@ export function buildOpenApiDocument(): object {
   const deps = new Proxy({}, { get: () => unused }) as never
   // adminApiKey only switches the admin routes on; they are not part of the published document.
   const app = createApp({
-    tripService: deps,
+    trips: deps,
     userService: deps,
     userExports: deps,
     verifier: deps,

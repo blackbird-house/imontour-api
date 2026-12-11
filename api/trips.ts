@@ -4,7 +4,7 @@
  *
  * Bootstraps only the deps this domain needs:
  *   - DynamoTripRepository
- *   - TripService
+ *   - the trip use cases, with the system clock and random ids
  *   - JwtVerifier + DynamoIdentityRepository (auth)
  */
 
@@ -16,7 +16,9 @@ import { loadConfig } from '../src/env.js'
 import { createDynamoClient } from '../src/adapters/dynamo/client.js'
 import { DynamoTripRepository } from '../src/adapters/dynamo/DynamoTripRepository.js'
 import { DynamoIdentityRepository } from '../src/adapters/dynamo/DynamoIdentityRepository.js'
-import { TripService } from '../src/application/trips/TripService.js'
+import { createTripUseCases } from '../src/application/trips/TripUseCases.js'
+import { randomIds } from '../src/adapters/system/randomIds.js'
+import { systemClock } from '../src/adapters/system/systemClock.js'
 import { JwtVerifier } from '../src/adapters/auth/JwtVerifier.js'
 import { bearerAuthMiddleware, type AuthVariables } from '../src/adapters/hono/middleware/auth.js'
 import { registerTripRoutes } from '../src/adapters/hono/routes/trips.js'
@@ -32,7 +34,7 @@ function buildApp() {
   const tripRepo = new DynamoTripRepository(db, table)
   const identityRepo = new DynamoIdentityRepository(db, table)
   const verifier = new JwtVerifier(config.auth)
-  const tripService = new TripService(tripRepo)
+  const trips = createTripUseCases({ trips: tripRepo, clock: systemClock, ids: randomIds })
 
   const app = new OpenAPIHono<{ Variables: AuthVariables }>({ defaultHook: validationHook })
   app.use(requestId())
@@ -54,7 +56,7 @@ function buildApp() {
     scheme: 'bearer',
     bearerFormat: 'JWT',
   })
-  registerTripRoutes(app, tripService)
+  registerTripRoutes(app, trips)
 
   return app
 }

@@ -6,12 +6,14 @@
 
 import { ZodError } from 'zod'
 import { ServiceUnavailableError, UnauthorizedError } from '../../application/ports/IdentityVerifier.js'
+import { InvalidCursorError } from '../../application/shared/Page.js'
+import { NotFoundError } from '../../domain/shared/errors.js'
 import {
   DuplicateTripError,
-  NotFoundError,
-  PreconditionRequiredError,
+  InvalidTripError,
+  RevisionRequiredError,
   StaleRevisionError,
-} from '../../domain/shared/errors.js'
+} from '../../domain/trips/errors.js'
 import { json, type HttpResponse } from './response.js'
 
 export class HttpError extends Error {
@@ -63,7 +65,11 @@ export function toErrorResponse(err: unknown, requestId: string): HttpResponse {
       currentRevision: err.currentRevision,
     })
   }
-  if (err instanceof PreconditionRequiredError) return json(428, errorBody('precondition_required', err.message))
+  if (err instanceof RevisionRequiredError) {
+    return json(428, errorBody('precondition_required', 'If-Match header is required'))
+  }
+  if (err instanceof InvalidTripError) return json(422, errorBody('unprocessable', err.message))
+  if (err instanceof InvalidCursorError) return json(400, errorBody('bad_request', 'cursor: invalid cursor'))
 
   if (err instanceof ZodError) return json(422, errorBody('unprocessable', describeZodError(err, 'body')))
 

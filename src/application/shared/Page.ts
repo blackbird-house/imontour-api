@@ -12,3 +12,11 @@ export type Page<T> = {
   items: T[]
   nextCursor: Cursor | null
 }
+
+/** The cursor is not one this API issued (or is damaged). */
+export class InvalidCursorError extends Error {
+  constructor() {
+    super('invalid cursor')
+    this.name = 'InvalidCursorError'
+  }
+}

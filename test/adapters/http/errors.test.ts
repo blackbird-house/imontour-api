@@ -11,12 +11,14 @@ import {
   unsupportedMediaType,
 } from '../../../src/adapters/http/errors.js'
 import { ServiceUnavailableError, UnauthorizedError } from '../../../src/application/ports/IdentityVerifier.js'
+import { InvalidCursorError } from '../../../src/application/shared/Page.js'
+import { NotFoundError } from '../../../src/domain/shared/errors.js'
 import {
   DuplicateTripError,
-  NotFoundError,
-  PreconditionRequiredError,
+  InvalidTripError,
+  RevisionRequiredError,
   StaleRevisionError,
-} from '../../../src/domain/shared/errors.js'
+} from '../../../src/domain/trips/errors.js'
 import { parseBody } from './fixtures.js'
 
 afterEach(() => vi.restoreAllMocks())
@@ -43,10 +45,22 @@ describe('toErrorResponse', () => {
       { error: { code: 'precondition_failed', message: 'Precondition failed' }, currentRevision: 7 },
     ],
     [
-      'PreconditionRequiredError',
-      new PreconditionRequiredError(),
+      'RevisionRequiredError',
+      new RevisionRequiredError(),
       428,
       { error: { code: 'precondition_required', message: 'If-Match header is required' } },
+    ],
+    [
+      'InvalidTripError',
+      new InvalidTripError('destinations: at most 200 destinations'),
+      422,
+      { error: { code: 'unprocessable', message: 'destinations: at most 200 destinations' } },
+    ],
+    [
+      'InvalidCursorError',
+      new InvalidCursorError(),
+      400,
+      { error: { code: 'bad_request', message: 'cursor: invalid cursor' } },
     ],
     [
       'UnauthorizedError',

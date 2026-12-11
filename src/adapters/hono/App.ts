@@ -14,7 +14,7 @@ import type { IdentityVerifier } from '../../application/ports/IdentityVerifier.
 import type { RemoteConfigSource } from '../../application/ports/RemoteConfigSource.js'
 import type { HealthCheck } from '../../application/ports/HealthCheck.js'
 import type { IdentityRepository } from '../../application/users/IdentityRepository.js'
-import type { TripService } from '../../application/trips/TripService.js'
+import type { TripUseCases } from '../../application/trips/TripUseCases.js'
 import type { UserService } from '../../application/users/UserService.js'
 import type { UserExportReader } from '../../application/admin/UserExportReader.js'
 import type { DeviceRepository } from '../../application/devices/DeviceRepository.js'
@@ -31,7 +31,7 @@ import { registerTripRoutes } from './routes/trips.js'
 export { MAX_BODY_BYTES }
 
 export type AppDeps = {
-  tripService: TripService
+  trips: TripUseCases
   userService: UserService
   userExports: UserExportReader
   verifier: IdentityVerifier
@@ -79,7 +79,7 @@ export function createApp(
   app.route('/v1', healthRoute(deps.health))
   if (deps.adminApiKey) app.route('/v1/admin', adminRoutes(deps.userExports, deps.adminApiKey))
 
-  registerTripRoutes(app, deps.tripService)
+  registerTripRoutes(app, deps.trips)
   registerMeRoutes(app, deps.userService, deps.identityAdmin, deps.appleRevoker)
   registerDeviceRoutes(app, deps.devices, deps.push)
 
