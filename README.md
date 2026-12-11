@@ -8,6 +8,8 @@ TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFor
 - Plan: [docs/superpowers/plans/2026-10-20-imontour-api.md](docs/superpowers/plans/2026-10-20-imontour-api.md)
 - Backlog: [docs/backlog.md](docs/backlog.md), what is left after the first deployed version
 - iOS account requirements: [docs/ios-account-answers.md](docs/ios-account-answers.md), our answers to the app's request (what is done, what the owner must check)
+- Chat: [docs/chat/decisions.md](docs/chat/decisions.md), the decisions behind chat, and [docs/ios-chat-answers.md](docs/ios-chat-answers.md), our reply to the app's chat API proposal
+- Profiles and follow: [docs/follow/decisions.md](docs/follow/decisions.md) and [docs/ios-follow-answers.md](docs/ios-follow-answers.md), the same for the app's follow request
 - Legal: [docs/legal](docs/legal/README.md), data inventory, privacy policy, terms, App Store privacy labels. Served at `/privacy` and `/terms` once finished (`npm run legal`)
 
 ## Quick start (local)
@@ -446,7 +448,7 @@ Three long-lived branches, promoted in one direction:
 | `staging` | what is being prepared for release | pull requests from `develop` |
 | `main` | released code only, every release is tagged `vX.Y.Z` | pull requests from `staging` |
 
-1. **Start every piece of work from `develop`:** `git switch develop && git pull && git switch -c <type>/<short-name>`. Never branch from `main` or `staging`.
+1. **Start every piece of work from `develop`:** `git switch develop && git pull && git switch -c <type>/<short-name>`. Never branch from `main` or `staging`, and never commit on `develop`, `staging` or `main` themselves, not even locally. Big pieces of work get an epic first: a branch `epic/<name>` from `develop` plus a Task Master tag `<name>` for its tasks. The epic's feature branches start from `epic/<name>` and open their pull requests into it; one pull request takes the finished epic into `develop`.
 2. **Open the pull request into `develop`.** Do not merge without review.
 3. **Promote:** open a pull request from `develop` into `staging` when you want to test the combined work there.
 4. **Release:** when `staging` is ready, open a pull request from `staging` into `main`, merge it, then tag that `main` commit (`git tag vX.Y.Z && git push origin vX.Y.Z`) and publish the release.

@@ -1,5 +1,18 @@
 # imontour-api: agent instructions
 
+## Git: never commit on develop, staging or main (hard rule, 2026-12-11)
+
+- **Never commit on `develop`, `staging` or `main`**, not even locally (nor on an `epic/*` branch: it only receives PRs). Before the first edit of any task, run `git branch --show-current`; if it says one of those, create a branch first (`git switch develop && git pull && git switch -c feature/<topic>`, or from the epic branch, see below) and work there. Check again before every commit.
+- When the work is done, it reaches its target only through a pull request (merge request): `develop`, or the epic branch for work inside an epic. Pushing and opening the PR still wait for the user's go-ahead.
+- Name the branch in every report about commits, read from `git branch --show-current`, never from memory or the session's starting snapshot.
+
+## Big pieces of work get an epic
+
+When a piece of work is big (several tasks, several commits, or a design doc), create an epic before implementation starts. An epic is two things with the same name:
+
+- **An epic branch** `epic/<name>`, created from an up-to-date `develop`. Feature branches for the epic's work are created from it (`git switch epic/<name> && git pull && git switch -c feature/<topic>`) and their PRs target `epic/<name>`, not `develop`. When the epic is done, one PR takes `epic/<name>` into `develop`. This mirrors git flow: `epic/<name>` plays the role `develop` plays for ordinary features (features branch from it and merge back with merge commits, not squash), and `develop` receives the whole epic at once.
+- **A Task Master tag** `<name>` holding the epic's tasks. PR descriptions name the tag and the task ids they cover.
+
 ## AWS: $10/month spend cap
 
 This AWS project may spend at most **$10 per month in total** across dev, staging and prod (decided 2026-12-11; shares dev $2, staging $2, prod $6). Free options still come first; the cap exists for API Gateway HTTP API, which is not always free.
