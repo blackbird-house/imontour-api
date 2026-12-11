@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DynamoUsedTokenStore } from '../../src/infrastructure/dynamo/DynamoUsedTokenStore.js'
-import { FakeDynamo } from '../helpers/fakeDynamo.js'
+import { DynamoUsedTokenStore } from '../../../src/adapters/dynamo/DynamoUsedTokenStore.js'
+import { FakeDynamo } from '../../helpers/fakeDynamo.js'
 
 const TABLE = 'imontour-test'
 const NOW = Date.UTC(2026, 11, 11, 12, 0, 0)

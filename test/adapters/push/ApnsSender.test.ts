@@ -1,7 +1,7 @@
 import { decodeJwt, decodeProtectedHeader, exportPKCS8, generateKeyPair, jwtVerify } from 'jose'
 import { describe, expect, it } from 'vitest'
-import { createApnsSender, type ApnsTransport } from '../../src/infrastructure/push/ApnsSender.js'
-import type { PushMessage, PushTarget } from '../../src/domain/devices/Push.js'
+import { createApnsSender, type ApnsTransport } from '../../../src/adapters/push/ApnsSender.js'
+import type { PushMessage, PushTarget } from '../../../src/domain/devices/Push.js'
 
 const { publicKey, privateKey } = await generateKeyPair('ES256', { extractable: true })
 const pem = await exportPKCS8(privateKey)

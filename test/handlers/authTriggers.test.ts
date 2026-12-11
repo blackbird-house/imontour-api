@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ProviderTokenVerifier } from '../../src/auth/ProviderTokenVerifier.js'
 import { createHandler, type CognitoTriggerEvent } from '../../src/handlers/authTriggers.js'
 import type { UsedTokenStore } from '../../src/auth/UsedTokenStore.js'
-import { DynamoUsedTokenStore } from '../../src/infrastructure/dynamo/DynamoUsedTokenStore.js'
+import { DynamoUsedTokenStore } from '../../src/adapters/dynamo/DynamoUsedTokenStore.js'
 import { FakeDynamo } from '../helpers/fakeDynamo.js'
 
 const APPLE_AUD = 'com.example.imontour'

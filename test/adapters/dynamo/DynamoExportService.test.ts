@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DynamoExportService } from '../../src/infrastructure/dynamo/DynamoExportService.js'
-import { FakeDynamo } from '../helpers/fakeDynamo.js'
+import { DynamoExportService } from '../../../src/adapters/dynamo/DynamoExportService.js'
+import { FakeDynamo } from '../../helpers/fakeDynamo.js'
 
 const TABLE = 'imontour-test'
 const EMAIL = 'ana@example.com'

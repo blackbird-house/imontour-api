@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DynamoTripRepository } from '../../src/infrastructure/dynamo/DynamoTripRepository.js'
-import { CURRENT_SCHEMA_VERSION } from '../../src/domain/trips/Trip.js'
-import { encodeCursor } from '../../src/domain/shared/Cursor.js'
-import { FakeDynamo } from '../helpers/fakeDynamo.js'
+import { DynamoTripRepository } from '../../../src/adapters/dynamo/DynamoTripRepository.js'
+import { CURRENT_SCHEMA_VERSION } from '../../../src/domain/trips/Trip.js'
+import { encodeCursor } from '../../../src/domain/shared/Cursor.js'
+import { FakeDynamo } from '../../helpers/fakeDynamo.js'
 
 const TABLE = 'imontour-test'
 const USER = 'user-1'
