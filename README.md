@@ -2,7 +2,7 @@
 
 REST backend for the Imontour iOS/macOS trip-planning app. It is a **document store**: it saves, versions and returns trip documents per user. All trip rules (colors, timing, validation of itineraries) are applied by the client; the server only checks the document shape.
 
-TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFormation/SAM ([`template.yaml`](template.yaml)). The move from Vercel and Postgres is in progress: see the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Phase 1 (removing the Postgres and Vercel code) is done; the routes still use Hono until Phase 3.
+TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFormation/SAM ([`template.yaml`](template.yaml)). The move from Vercel and Postgres is in progress: see the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Phases 1 and 2 (removing Postgres and Vercel, the SAM template) are done. In Phase 3 the routes moved from Hono to a small Lambda HTTP kit (`src/adapters/http/`) with one entry point per function (`src/handlers/`); DynamoDB Local (Phase 4) and the deploys come next.
 
 - Design: [docs/superpowers/specs/2026-10-20-imontour-api-design.md](docs/superpowers/specs/2026-10-20-imontour-api-design.md)
 - Plan: [docs/superpowers/plans/2026-10-20-imontour-api.md](docs/superpowers/plans/2026-10-20-imontour-api.md)
@@ -117,7 +117,7 @@ curl -s -X PATCH $BASE/v1/me \
 | `PORT` | no | local server only | HTTP port | `3000` |
 | `DYNAMODB_TABLE` | yes | all | DynamoDB table name (`imontour-<env>`) | none |
 | `AUTH_ISSUER` | yes | all | Expected token `iss` (Cognito: `https://cognito-idp.eu-north-1.amazonaws.com/<user-pool-id>`) | none |
-| `AUTH_AUDIENCE` | yes | all | Expected token `aud` (Cognito: the app client id) | none |
+| `AUTH_AUDIENCE` | yes | all | Expected token `aud`, or `client_id` for a Cognito access token (Cognito: the app client id) | none |
 | `AUTH_JWKS_URL` | exactly one of this and `AUTH_JWT_SECRET` | dev, staging, prod | Public signing keys URL used to verify tokens | none |
 | `AUTH_JWT_SECRET` | exactly one of this and `AUTH_JWKS_URL` | local | HS256 shared secret that `npm run token` signs with. Secret | none |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_CLIENT_ID` | no, all four or none | dev, staging, prod | Let `DELETE /v1/me` revoke the user's Sign in with Apple token (see [Account deletion and Apple](#account-deletion-and-sign-in-with-apple)). Team id, key id and contents of the `.p8` key (newlines may be written `\n`), and the app's bundle id. The key is a secret. Without them the revoke is skipped | none |
@@ -125,8 +125,10 @@ curl -s -X PATCH $BASE/v1/me \
 | `ADMIN_API_KEY` | no | dev, staging, prod | Turns on the operator-only `POST /v1/admin/export` (see [Data export](#data-export-operator-only)). At least 32 characters. Secret. Unset: the route does not exist (404) | none |
 | `USER_POOL_ID` | no | dev, staging, prod (users function) | Cognito user pool whose user `DELETE /v1/me` deletes. Set by `template.yaml` | none |
 | `APPLE_AUDIENCES`, `GOOGLE_AUDIENCES` | no | sign-in trigger function only | Comma-separated allowed `aud` of Apple and Google ID tokens; from the `AppleAudiences`/`GoogleAudiences` template parameters. Empty: that provider is off | none |
-| `CONFIG_FILE` | no | all | Remote config document served at `GET /v1/config` | `config/remote-config.json` |
+| `SECRETS_PATH` | dev, staging, prod (users and admin functions) | dev, staging, prod | SSM parameter path the secrets are read from at cold start, e.g. `/imontour/dev/`. Set by `template.yaml` | none |
 | `AWS_ENDPOINT_URL_DYNAMODB` | local only | local | DynamoDB Local endpoint, read by the AWS SDK | none |
+
+**Secrets, deployed:** the `APPLE_*`, `APNS_*` and `ADMIN_API_KEY` values are not environment variables in AWS (CloudFormation cannot put SecureStrings into them). At cold start the users function reads `apple/team-id`, `apple/key-id`, `apple/private-key`, `apple/client-id`, `apns/team-id`, `apns/key-id`, `apns/private-key` and `apns/topics`, and the admin function reads `admin-api-key`, as SecureString parameters under `SECRETS_PATH` (`GetParameters` by exact name, decrypted; `src/handlers/container.ts`). SSM is then the only source: a parameter that does not exist leaves its feature off, as an unset variable does. With `APP_ENV=local` nothing is read from SSM and the environment variables above apply.
 
 Checks at startup (a violation throws a `ConfigError` naming the variable):
 
@@ -228,7 +230,7 @@ Bearer token -> verifier -> { issuer, subject, email? }
 
 - `GET /v1/me`: the profile (`id`, `displayName`, `email`, `locale`, `createdAt`, `updatedAt`).
 - `PATCH /v1/me`: change `displayName` (max 100 characters) and/or `locale` (a BCP 47 tag such as `en-GB`). Absent fields are unchanged, `null` clears, at least one field is required (422 otherwise). `id` and `email` cannot be changed.
-- `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips, identities and devices go with it, and so do the identity owner items, so signing in again creates a new user (204). Required by Apple for apps with Sign in with Apple. The `DeleteAccount` use case deletes the data first; afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (`CognitoIdentityProviderAdmin` deletes the user-pool user, found by `sub` with `ListUsers` so it does not count as monthly activity; `createIdentityProviderAdmin` builds it from `USER_POOL_ID`, and without it, as in local runs, nothing is deleted there. `api/users.ts` wires it today; the SAM users function, `src/handlers/users.ts`, does the same once Phase 3 writes it). Provider cleanup is best effort: a failure is logged and the request still answers 204.
+- `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips, identities and devices go with it, and so do the identity owner items, so signing in again creates a new user (204). Required by Apple for apps with Sign in with Apple. The `DeleteAccount` use case deletes the data first; afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (`CognitoIdentityProviderAdmin` deletes the user-pool user, found by `sub` with `ListUsers` so it does not count as monthly activity; `createIdentityProviderAdmin` builds it from `USER_POOL_ID`, and without it, as in local runs, nothing is deleted there; the users function wires it in `src/handlers/container.ts`). Provider cleanup is best effort: a failure is logged and the request still answers 204.
 
 A token that is still valid after deletion (it lives until `exp`) provisions a fresh, empty account on the next request, so `GET` and `PATCH /v1/me` do not answer 404 for it; 404 only appears in a race with a concurrent delete. Repeating `DELETE /v1/me` with such a token is 204 again (idempotent, never 404). Clients should drop the session after a successful delete.
 
@@ -300,15 +302,15 @@ It creates the CloudFormation service role `imontour-guardrails-cfn`, the stack 
 
 Deploys go through CloudFormation: `sam deploy` with the stack `imontour-api-<env>` and the role from that project's bootstrap stack, from GitHub Actions on the environment's trigger (`develop`, `staging`, `v*` tags). This is being built in Phases 2 and 6 of the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md); nothing is deployed yet.
 
-[`template.yaml`](template.yaml) takes one parameter, `Stage` (`dev`, `staging` or `prod`), and creates per stage: the table `imontour-<stage>` (provisioned capacity inside the free tier: dev and staging 5 RCU/5 WCU, prod 15/15, no secondary index; retained if the stack is deleted, deletion protection in prod), the Cognito user pool and iOS client (retained), the HTTP API `imontour-<stage>-api` with the Cognito JWT authorizer, stage throttling (dev/staging 10 rps burst 20, prod 50 rps burst 100) and access logs, four functions `imontour-<stage>-{trips,users,system,admin}` (Node 22, arm64, 256 MB, esbuild bundles of `src/handlers/*.ts`), and 14-day log groups. Health, config and admin export are public at the gateway (admin checks its own key). Secrets are SecureString parameters under `/imontour/<stage>/`, read at cold start: the users function may read only `apple/*` and `apns/*`, the admin function only `admin-api-key`. The handlers in `src/handlers/` arrive in Phase 3, so `sam build` works from then on; `sam validate --lint` works now.
+[`template.yaml`](template.yaml) takes one parameter, `Stage` (`dev`, `staging` or `prod`), and creates per stage: the table `imontour-<stage>` (provisioned capacity inside the free tier: dev and staging 5 RCU/5 WCU, prod 15/15, no secondary index; retained if the stack is deleted, deletion protection in prod), the Cognito user pool and iOS client (retained), the HTTP API `imontour-<stage>-api` with the Cognito JWT authorizer, stage throttling (dev/staging 10 rps burst 20, prod 50 rps burst 100) and access logs, four functions `imontour-<stage>-{trips,users,system,admin}` (Node 22, arm64, 256 MB, esbuild bundles of `src/handlers/*.ts`), and 14-day log groups. Health, config and admin export are public at the gateway (admin checks its own key). Secrets are SecureString parameters under `/imontour/<stage>/`, read at cold start: the users function may read only `apple/*` and `apns/*`, the admin function only `admin-api-key`. `sam build` bundles `src/handlers/{trips,users,system,admin,authTriggers}.ts` with esbuild, which SAM finds only on `PATH`: after `npm ci`, run `PATH="$PWD/node_modules/.bin:$PATH" sam build` (esbuild is a dev dependency). `sam validate --lint` checks the template.
 
-[`samconfig.toml`](samconfig.toml) holds one section per environment: stack `imontour-api-<env>`, Region `eu-north-1`, the local `aws login` profile `imontour-<env>`, and that project's artifacts bucket and `imontour-cfn-execution` role (from its `imontour-bootstrap` stack outputs). Staging and prod show the change set and ask before applying it; dev applies straight away. Once the handlers exist: `sam build && sam deploy --config-env dev`. `sam validate` (lint on by default) checks the template now.
+[`samconfig.toml`](samconfig.toml) holds one section per environment: stack `imontour-api-<env>`, Region `eu-north-1`, the local `aws login` profile `imontour-<env>`, and that project's artifacts bucket and `imontour-cfn-execution` role (from its `imontour-bootstrap` stack outputs). Staging and prod show the change set and ask before applying it; dev applies straight away. To deploy (the owner's step): `sam build && sam deploy --config-env dev`. `sam validate` (lint on by default) checks the template now.
 
 The previous setup (Vercel functions, Supabase Postgres, `npm run migrate`) is retired; its files are in [`graveyard/vercel/`](graveyard/vercel/README.md) and [`graveyard/supabase/`](graveyard/supabase/README.md), and the old deploy steps are in git history (this README at commit `b422991`). The Supabase project itself still exists but nothing deploys to it.
 
 ### Updating the config document
 
-Edit `config/remote-config.json` (or the file `CONFIG_FILE` points at) and ship it with a deploy; it is bundled with each function.
+Edit `config/remote-config.json` and ship it with a deploy: the system function imports it, so esbuild bundles it (there is no file to read at run time). Its `ETag` is a hash of the document, so it changes whenever a deploy changes the config.
 
 ## Testing
 
@@ -322,7 +324,7 @@ npm run format      # prettier --write . (config in .prettierrc.json; docs and R
 npm run format:check # prettier --check . (what CI runs; fails if any file is unformatted)
 ```
 
-Tests need no database or Docker. The route, repository and auth tests that ran on Postgres were removed in Phase 1; the behaviours they covered are listed in [the removed-tests note](docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md) and get ported in Phase 3 (handlers) and Phase 4 (DynamoDB Local).
+Tests need no database or Docker. The route, repository and auth tests that ran on Postgres were removed in Phase 1; the behaviours they covered are listed in [the removed-tests note](docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md). The route behaviours are ported as handler tests (`test/adapters/http/routes/`, through `defineRoutes` over in-memory use cases from `test/helpers/memoryHandlers.ts`); the repository ones follow in Phase 4 (DynamoDB Local). `test/handlers/contract.test.ts` checks that `template.yaml`, the contract (`operations.ts`) and the handlers' route tables list the same routes.
 
 ### Black-box API tests (`test/api`)
 
@@ -354,9 +356,9 @@ Tests need no database or Docker. The route, repository and auth tests that ran 
 
 ## OpenAPI
 
-[`openapi.yaml`](openapi.yaml) is generated from the Zod schemas and route declarations. Regenerate it with `npm run openapi` and commit the result; CI runs `npm run openapi:check` and fails if it is out of date.
+[`openapi.yaml`](openapi.yaml) is generated from the Zod schemas and operation declarations in `src/adapters/http/contract/` (`operations.ts`, with `@asteasolutions/zod-to-openapi`). A new route goes into `operations.ts`, a handler's route table and `template.yaml`; the contract test fails until all three agree. Regenerate it with `npm run openapi` and commit the result; CI runs `npm run openapi:check` and fails if it is out of date.
 
-Operation ids: `listTrips`, `createTrip`, `getTrip`, `replaceTrip`, `renameTrip`, `deleteTrip`, `getMe`, `updateMe`, `deleteMe`, `getConfig`, `getHealth`.
+Operation ids: `listTrips`, `createTrip`, `getTrip`, `replaceTrip`, `renameTrip`, `deleteTrip`, `getMe`, `updateMe`, `deleteMe`, `putDevice`, `deleteDevice`, `testDevicePush`, `getConfig`, `getHealth`.
 
 Notes for client generation:
 
@@ -409,7 +411,7 @@ The last request, **Delete the account**, deletes the signed-in user and all the
 - **Limits:** 1 MB body (413) and at most 200 destinations (422).
 - **List:** `limit` defaults to 20 (max 100); `nextCursor` is an opaque string, `null` on the last page; a bad cursor is 400. Pagination never returns a duplicate, but a trip edited between page requests (for example from another device) moves to the front and can be missing from that traversal until the list is reloaded from page 1.
 - `GET /v1/health` is public and never cached (`Cache-Control: no-store`). It reads from the DynamoDB table: `200 {"status":"ok"}`, or `503 {"status":"unavailable"}` if the database fails or does not answer within 3 s. The body carries no versions or error details; the reason goes to the function log. Point an uptime monitor at it (alert on anything but 200).
-- **Request ids:** every response carries `X-Request-Id` (a client-supplied one is kept, otherwise a UUID is generated). The log line of an unexpected 500 starts with `request <id>:`, so a client report can be matched to a log entry.
+- **Request ids:** every response carries `X-Request-Id`: API Gateway's request id (`requestContext.requestId`), the same id as in the gateway's access log. A client-supplied `X-Request-Id` is ignored. The log line of an unexpected 500 starts with `request <id>:`, so a client report can be matched to a log entry.
 - `GET /v1/config` is public, sends an `ETag` and `Cache-Control: no-cache`, and answers 304 to a matching `If-None-Match`.
 
 ## Project layout
@@ -420,17 +422,17 @@ src/                  hexagonal layers, see docs/architecture/layering.md
   application/        use cases per area (trips/, users/, admin/) and the driven ports they need;
                       ports/ (Clock, IdGenerator, IdentityVerifier, IdentityProviderAdmin, AppleTokenRevoker, ...), shared/Page.ts
   adapters/
-    http/             Lambda HTTP kit replacing the Hono app (Phase 3): defineRoutes on routeKey, body parsing, error mapping, auth from authorizer claims
-    hono/             the running Hono app until serverless/4.6: routes, OpenAPI contract (contract/), HTTP helpers, auth middleware
+    http/             Lambda HTTP kit: defineRoutes on routeKey, body parsing, error mapping, ETags, auth from authorizer claims;
+                      routes/ (one route table per area), contract/ (Zod schemas and the OpenAPI operations)
     dynamo/           DynamoDB repositories, export reader, health check, cursor encoding
     auth/             token verification (Cognito, Apple, Google), Sign in with Apple revoke, identity provider admin (Cognito)
-    config/, push/    remote config file, APNs sender
+    config/, push/    remote config (the bundled document), APNs sender
+    ssm/              secrets from SSM Parameter Store (SecretSource)
     system/           system clock and random ids
-  handlers/           Lambda entry points; authTriggers.ts = Cognito sign-in triggers
-  schemas/            Zod schemas of the API documents
+  handlers/           Lambda entry points (trips, users, system, admin; authTriggers = Cognito sign-in triggers);
+                      container.ts is the composition root that builds every adapter
   env.ts, uuid.ts     environment validation, shared UUID pattern
   openapi.ts, bruno.ts, collection.ts, legalPages.ts   generators
-api/                  Lambda entry points (trips, users, system)
 template.yaml         SAM template (the app's AWS resources: table, user pool, HTTP API, functions, logs)
 samconfig.toml        SAM CLI settings per environment (stack, profile, bucket, deploy role)
 bootstrap.yaml        per-project deploy identity (OIDC, roles, artifacts bucket)

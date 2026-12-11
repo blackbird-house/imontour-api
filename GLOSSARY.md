@@ -15,4 +15,6 @@ The shared language of this project, used in code, tests, docs and commit messag
 | Use case          | One thing the API does for a caller (create a trip, delete an account), in `src/application/<area>/`. It applies the rules and calls ports.          |
 | Port              | An interface a use case needs from the outside world (storage, the clock, the identity provider), in `src/application`.                              |
 | Adapter           | Code that connects a port or a use case to a technology: HTTP, DynamoDB, Cognito, APNs. In `src/adapters/`.                                          |
+| Route table       | A function's routes, keyed by API Gateway route key (`GET /v1/trips/{id}`), each mapped to its handler code. In `src/adapters/http/routes/`.         |
+| Composition root  | The one place that builds the concrete adapters and use cases for each Lambda function, once per cold start: `src/handlers/container.ts`.            |
 | Epic              | A large piece of work: one `epic/<tag>` branch plus one Task Master tag holding its tasks.                                                           |

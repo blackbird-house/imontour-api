@@ -33,7 +33,6 @@ export type AppConfig = {
   apns?: ApnsEnvConfig
   /** Cognito user pool whose user `DELETE /v1/me` deletes. Absent (local runs): nothing is deleted there. */
   userPoolId?: string
-  configFile: string
 }
 
 export class ConfigError extends Error {
@@ -67,7 +66,6 @@ const schema = z.object({
     .regex(/^[a-z]{2}(-[a-z]+)+-\d+_[0-9A-Za-z]+$/, 'must be a Cognito user pool id like eu-north-1_AbC123')
     .optional(),
   ADMIN_API_KEY: z.string().trim().min(32, 'must be at least 32 characters (e.g. `openssl rand -hex 32`)').optional(),
-  CONFIG_FILE: z.string().trim().min(1).default('config/remote-config.json'),
 })
 
 export function loadConfig(env: Record<string, string | undefined>): AppConfig {
@@ -101,7 +99,6 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     port: Number.parseInt(e.PORT, 10),
     dynamoTable: e.DYNAMODB_TABLE,
     auth: { issuer: e.AUTH_ISSUER, audience: e.AUTH_AUDIENCE, jwksUrl: e.AUTH_JWKS_URL, jwtSecret: e.AUTH_JWT_SECRET },
-    configFile: e.CONFIG_FILE,
   }
   if (e.APPLE_TEAM_ID)
     config.apple = {
