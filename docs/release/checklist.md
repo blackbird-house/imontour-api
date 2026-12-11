@@ -1,0 +1,9 @@
+# Release checklist
+
+Everything deferred to release time. Add an item in the same change that defers it. Before creating any `release/x.y.z` branch, read this list, tell the user which items are open, and get a decision on each.
+
+| Item | Why it waits | Added | Status |
+|---|---|---|---|
+| Fill the placeholders in the privacy policy and terms, get a lawyer's review, then run `npm run legal` | The drafts carry placeholders until the company details and data inventory are final | 2026-12-11 | open |
+| Owner setup for Sign in with Apple and Google in production (app IDs, OAuth clients, audiences in `samconfig.toml` for prod) | Done for dev first in the native-social-sign-in epic | 2026-12-11 | open |
+| Check the AWS budget alerts and the forecast against the $10/month cap before the first prod deploy | Prod is not deployed yet | 2026-12-11 | open |
