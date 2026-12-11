@@ -82,7 +82,7 @@ export class DynamoUserRepository implements UserRepository {
 
   async remove(userId: string): Promise<Identity[] | null> {
     // 1. Query all items for this user.
-    const allItems: { pk: string; sk: string }[] = []
+    const allItems: { pk: string; sk: string; issuer?: string; subject?: string }[] = []
     let lastKey: Record<string, unknown> | undefined
     do {
       const result = await this.db.send(
@@ -90,31 +90,28 @@ export class DynamoUserRepository implements UserRepository {
           TableName: this.tableName,
           KeyConditionExpression: 'pk = :pk',
           ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
-          ProjectionExpression: 'pk, sk',
+          ProjectionExpression: 'pk, sk, issuer, subject',
           ExclusiveStartKey: lastKey,
         }),
       )
-      for (const item of result.Items ?? []) allItems.push(item as { pk: string; sk: string })
+      for (const item of result.Items ?? []) allItems.push(item as (typeof allItems)[number])
       lastKey = result.LastEvaluatedKey as Record<string, unknown> | undefined
     } while (lastKey)
 
     if (allItems.length === 0) return null
 
-    // Collect identities before deleting.
+    // Collect identities before deleting (from the item's attributes: an issuer may contain '#').
     const identities: Identity[] = allItems
       .filter((i) => i.sk.startsWith('IDENTITY#'))
-      .map((i) => {
-        const withoutPrefix = i.sk.slice('IDENTITY#'.length)
-        const idx = withoutPrefix.indexOf('#')
-        return {
-          issuer: idx >= 0 ? withoutPrefix.slice(0, idx) : withoutPrefix,
-          subject: idx >= 0 ? withoutPrefix.slice(idx + 1) : '',
-        }
-      })
+      .map((i) => ({ issuer: i.issuer ?? '', subject: i.subject ?? '' }))
 
-    // The install → owner items of this user's devices live outside the user partition.
+    // Owner items live outside the user partition: the identity → user items (without deleting
+    // them, the next sign-in would resolve to this deleted user) and the install → user items.
+    for (const { issuer, subject } of identities) {
+      allItems.push({ pk: tableKeys.identityOwnerPk(issuer, subject), sk: tableKeys.ownerSk() })
+    }
     for (const item of allItems.filter((i) => i.sk.startsWith('DEVICE#'))) {
-      allItems.push({ pk: tableKeys.installPk(item.sk.slice('DEVICE#'.length)), sk: 'OWNER' })
+      allItems.push({ pk: tableKeys.installPk(item.sk.slice('DEVICE#'.length)), sk: tableKeys.ownerSk() })
     }
 
     // 2. Batch-delete 25 at a time.
