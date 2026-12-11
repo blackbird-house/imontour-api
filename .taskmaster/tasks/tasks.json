@@ -610,7 +610,7 @@
             "title": "Admin export finds users by email without a scan (EMAIL# lookup item)",
             "description": "3.13 second half: an EMAIL#<normalised email> lookup item per user, kept in step with the profile, so the export finds users by email with a Query instead of a Scan (ADR 0002: no GSI).",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (3.13). Item pk = EMAIL#<normalised email> (trimmed, lower case), sk = USER#<userId>; one per user with an email; several users may share an email, so the export Queries the EMAIL# partition and follows every page. Written in the same transaction as every PROFILE write that sets or changes the email (sign-in provisioning, any email update), deleting the old one; removed by account deletion with the rest. Add the builder to tableKeys and the layout comment. DynamoUserExportReader replaces its Scan with that Query. Nothing is deployed, so no backfill; if data exists by then, add a one-off backfill script and stop for the owner. Independent of serverless/8 (no index).",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "testStrategy": "Two users with the same email are both found with one Query; changing a user's email moves the lookup item; deleting the account removes it; the export no longer issues a Scan (asserted on the fake client)."
           }

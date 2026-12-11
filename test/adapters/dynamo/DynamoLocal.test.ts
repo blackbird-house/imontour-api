@@ -160,6 +160,7 @@ describe.skipIf(!dynamoLocalAvailable)('Dynamo adapters on DynamoDB Local', () =
       expect(await users.remove(userId)).toEqual([identity])
 
       expect(await partition(userId)).toEqual([])
+      expect(await reader.findByEmail(email)).toEqual([])
       expect(await ownerItem(t, tableKeys.identityOwnerPk(identity.issuer, identity.subject))).toBeUndefined()
       expect(await ownerItem(t, tableKeys.installPk(install))).toBeUndefined()
       expect(await users.get(userId)).toBeNull()

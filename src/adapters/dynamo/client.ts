@@ -9,6 +9,11 @@
  *   pk=USER#<userId>  sk=TRIP#<tripId>          → trip document
  *   pk=USER#<userId>  sk=DEVICE#<installId>     → device record
  *   pk=INSTALL#<installId>  sk=OWNER            → which user holds a device (moved on re-register)
+ *   pk=EMAIL#<normalised email>  sk=USER#<userId>  → lookup item, one per user with an email (trimmed, lower
+ *                                                 case; several users may share one email). Written in the
+ *                                                 same transaction as every PROFILE write that sets the
+ *                                                 email, removed with the account. The admin export Queries
+ *                                                 this partition instead of scanning (ADR 0002).
  *   pk=USEDTOKEN#<sha256>  sk=USED              → a provider ID token already used to sign in; written
  *                                                 with attribute_not_exists(pk), removed by TTL (expiresAt)
  *
@@ -43,4 +48,15 @@ export const tableKeys = {
   ownerSk: () => 'OWNER',
   usedTokenPk: (tokenHash: string) => `USEDTOKEN#${tokenHash}`,
   usedTokenSk: () => 'USED',
+  /** Lookup item key for an email, or null when there is nothing to look up (no or blank email). */
+  emailLookupKey: (email: string | null | undefined, userId: string) => {
+    const normalised = normalizeEmail(email)
+    return normalised ? { pk: `EMAIL#${normalised}`, sk: `USER#${userId}` } : null
+  },
+  emailPk: (email: string) => `EMAIL#${normalizeEmail(email)}`,
+}
+
+/** Trimmed and lower case: the form an email takes in the EMAIL# lookup items. */
+export function normalizeEmail(email: string | null | undefined): string {
+  return (email ?? '').trim().toLowerCase()
 }
