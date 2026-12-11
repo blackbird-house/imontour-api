@@ -259,7 +259,7 @@ One-time setup for the AWS account the SAM stack deploys to (`eu-north-1`).
 
 - GitHub Actions OIDC provider. No access keys are stored anywhere.
 - `imontour-github-deploy`: assumed by GitHub Actions on pushes to `develop` and `v*` tags only. It can only run change sets on `imontour-api-*` stacks, write to the artifacts bucket, and pass the execution role to CloudFormation.
-- `imontour-cfn-execution`: the role CloudFormation uses (`sam deploy --role-arn`) to create Lambda, DynamoDB, API Gateway, Cognito, logs and `imontour-api-*` function roles.
+- `imontour-cfn-execution`: the role CloudFormation uses (`sam deploy --role-arn`) to create Lambda, DynamoDB, API Gateway, Cognito, logs and `imontour-api-*` function roles. Every function role it creates must carry the `imontour-api-function-boundary` permissions boundary (DynamoDB on `imontour-*` tables, logs, X-Ray). Only `AWSLambdaBasicExecutionRole` and `AWSXRayDaemonWriteAccess` may be attached, and roles may only be passed to Lambda. So a deploy from `develop` cannot create an admin role. **`template.yaml` must set `Globals.Function.PermissionsBoundary`** to the stack output `FunctionBoundaryArn`, or deploys fail.
 - An artifacts bucket that deletes objects after 30 days. Use it as `s3_bucket` in `samconfig.toml` instead of `resolve_s3`.
 
 ```sh
@@ -270,7 +270,7 @@ aws cloudformation describe-stacks --stack-name imontour-bootstrap --region eu-n
   --query 'Stacks[0].Outputs'
 ```
 
-CloudFormation runs this stack as `imontour-bootstrap-cfn`, a service role created by hand because it must exist before the stack. It can only manage the GitHub OIDC provider, the two roles above and `imontour-bootstrap-*` buckets. It is needed because the organization's sign-in sessions cannot be forwarded to CloudFormation ("security token included in the request is invalid").
+CloudFormation runs this stack as `imontour-bootstrap-cfn`, a service role created by hand because it must exist before the stack. It can only manage the GitHub OIDC provider, the two roles above, the boundary policy and `imontour-bootstrap-*` buckets. It is needed because the organization's sign-in sessions cannot be forwarded to CloudFormation ("security token included in the request is invalid").
 
 People sign in through IAM Identity Center (`aws configure sso`, profile `imontour`), never IAM users.
 

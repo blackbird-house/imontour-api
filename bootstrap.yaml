@@ -69,6 +69,36 @@ Resources:
               Bool:
                 aws:SecureTransport: 'false'
 
+  # Permissions boundary for every Lambda role the app stacks create. The
+  # functions only use DynamoDB (plus logs and traces). Set it in template.yaml
+  # with Globals.Function.PermissionsBoundary (output FunctionBoundaryArn).
+  FunctionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${ResourcePrefix}-api-function-boundary'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AppTables
+            Effect: Allow
+            Action: 'dynamodb:*'
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ResourcePrefix}-*'
+              - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ResourcePrefix}-*/index/*'
+          - Sid: Logs
+            Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*'
+          - Sid: Tracing
+            Effect: Allow
+            Action:
+              - xray:PutTraceSegments
+              - xray:PutTelemetryRecords
+            Resource: '*'
+
   # Assumed by CloudFormation (sam deploy --role-arn). Holds the permissions to
   # create the app's resources, so the GitHub role itself never does.
   CloudFormationExecutionRole:
@@ -117,39 +147,74 @@ Resources:
                   - apigateway:TagResource
                   - apigateway:UntagResource
                 Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/*'
-              - Sid: Cognito
+              - Sid: CognitoCreatePool
                 Effect: Allow
-                Action: 'cognito-idp:*'
+                Action: cognito-idp:CreateUserPool
                 Resource: '*'
                 Condition:
                   StringEquals:
                     aws:RequestedRegion: !Ref AWS::Region
+              - Sid: CognitoPools
+                Effect: Allow
+                Action: 'cognito-idp:*'
+                Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
               - Sid: Logs
                 Effect: Allow
                 Action: 'logs:*'
                 Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*'
-              - Sid: FunctionRoles
+              # Every function role must carry FunctionBoundary, so a deploy can
+              # never create a role that does more than the app's own work.
+              - Sid: FunctionRolesBounded
                 Effect: Allow
                 Action:
                   - iam:CreateRole
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref FunctionBoundary
+              - Sid: FunctionRolesManagedPolicies
+                Effect: Allow
+                Action: iam:AttachRolePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref FunctionBoundary
+                  ArnEquals:
+                    iam:PolicyARN:
+                      - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+                      - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess'
+              - Sid: FunctionRolesManage
+                Effect: Allow
+                Action:
                   - iam:DeleteRole
                   - iam:GetRole
                   - iam:UpdateRole
                   - iam:UpdateAssumeRolePolicy
                   - iam:TagRole
                   - iam:UntagRole
-                  - iam:PutRolePolicy
                   - iam:GetRolePolicy
-                  - iam:DeleteRolePolicy
-                  - iam:AttachRolePolicy
-                  - iam:DetachRolePolicy
                   - iam:ListRolePolicies
                   - iam:ListAttachedRolePolicies
-                  - iam:PassRole
-                Resource:
-                  # SAM names function roles <stack>-<Function>Role-<id>. Scoped to
-                  # the app stacks so this role cannot edit itself or the deploy role.
-                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+              - Sid: FunctionRolesPassToLambda
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ResourcePrefix}-api-*'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: lambda.amazonaws.com
+              - Sid: KeepBoundary
+                Effect: Deny
+                Action:
+                  - iam:DeleteRolePermissionsBoundary
+                  - iam:PutRolePermissionsBoundary
+                  - iam:CreatePolicyVersion
+                  - iam:DeletePolicy
+                  - iam:SetDefaultPolicyVersion
+                Resource: '*'
               - Sid: ReadArtifacts
                 Effect: Allow
                 Action: s3:GetObject
@@ -228,6 +293,9 @@ Outputs:
   CloudFormationExecutionRoleArn:
     Description: role_arn for samconfig.toml (sam deploy --role-arn)
     Value: !GetAtt CloudFormationExecutionRole.Arn
+  FunctionBoundaryArn:
+    Description: PermissionsBoundary for every function in template.yaml (Globals.Function)
+    Value: !Ref FunctionBoundary
   ArtifactsBucketName:
     Description: s3_bucket for samconfig.toml (replaces resolve_s3)
     Value: !Ref ArtifactsBucket
