@@ -1,6 +1,6 @@
 /**
  * HTTP errors and the mapping from thrown errors to responses.
- * The JSON bodies match the Hono app's `errorHandler` (src/adapters/hono/http/errors.ts) exactly:
+ * The JSON bodies are the ones the Hono app's error handler sent (the contract in openapi.yaml):
  * `{ ...extra, error: { code, message } }`.
  */
 
@@ -34,6 +34,8 @@ export const payloadTooLarge = () => new HttpError(413, 'payload_too_large', 'Pa
 export const unsupportedMediaType = () => new HttpError(415, 'unsupported_media_type', 'Unsupported Media Type')
 export const unprocessable = (msg: string) => new HttpError(422, 'unprocessable', msg)
 export const badGateway = (msg: string) => new HttpError(502, 'bad_gateway', msg)
+export const pushUnavailable = () =>
+  new HttpError(503, 'push_unavailable', 'Push notifications are not configured on this server')
 
 const errorBody = (code: string, message: string) => ({ error: { code, message } })
 

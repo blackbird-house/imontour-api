@@ -15,7 +15,6 @@ describe('loadConfig', () => {
     expect(c.appEnv).toBe('dev')
     expect(c.port).toBe(3000)
     expect(c.dynamoTable).toBe('imontour-dev')
-    expect(c.configFile).toBe('config/remote-config.json')
     expect(c.auth).toEqual({
       issuer: base.AUTH_ISSUER,
       audience: 'client-id',
@@ -32,10 +31,8 @@ describe('loadConfig', () => {
       AUTH_JWKS_URL: undefined,
       AUTH_JWT_SECRET: 's3cret',
       PORT: '8080',
-      CONFIG_FILE: 'x.json',
     })
     expect(c.port).toBe(8080)
-    expect(c.configFile).toBe('x.json')
     expect(c.auth.jwtSecret).toBe('s3cret')
     expect(c.auth.jwksUrl).toBeUndefined()
   })

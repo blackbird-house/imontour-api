@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { MAX_BODY_BYTES, parseJsonBody } from '../../../src/adapters/http/body.js'
 import { header } from '../../../src/adapters/http/event.js'
-import { defineRoutes } from '../../../src/adapters/http/handler.js'
+import { defineRoutes, limitBody } from '../../../src/adapters/http/handler.js'
 import { json, noContent } from '../../../src/adapters/http/response.js'
 import { NotFoundError } from '../../../src/domain/shared/errors.js'
 import { StaleRevisionError } from '../../../src/domain/trips/errors.js'
@@ -74,9 +74,9 @@ describe('defineRoutes', () => {
     expect(invalid.headers?.['x-request-id']).toBe('req-123')
   })
 
-  it('refuses a body over 1 MB even on a route that never reads it', async () => {
+  it('leaves the body limit to the routes: one without limitBody still runs with a large body', async () => {
     const res = await handler(fakeEvent({ routeKey: 'GET /v1/ping', body: 'x'.repeat(MAX_BODY_BYTES + 1) }))
-    expect(res.statusCode).toBe(413)
+    expect(res.statusCode).toBe(200)
   })
 
   it('answers an unexpected error with 500 and the request id', async () => {
@@ -98,5 +98,35 @@ describe('header', () => {
     expect(header(event, 'if-match')).toBe('"3"')
     expect(header(event, 'IF-MATCH')).toBe('"3"')
     expect(header(event, 'etag')).toBeUndefined()
+  })
+})
+
+describe('limitBody', () => {
+  const ran: string[] = []
+  const limited = defineRoutes({
+    'POST /v1/a': limitBody(async () => {
+      ran.push('a')
+      return noContent()
+    }),
+    'POST /v1/small': limitBody(async () => {
+      ran.push('small')
+      return noContent()
+    }, 4),
+  })
+
+  it('answers 413 payload_too_large before the route runs', async () => {
+    const res = await limited(fakeEvent({ routeKey: 'POST /v1/a', body: 'x'.repeat(MAX_BODY_BYTES + 1) }))
+    expect(res.statusCode).toBe(413)
+    expect(parseBody(res)).toEqual({ error: { code: 'payload_too_large', message: 'Payload too large' } })
+    expect(ran).toEqual([])
+  })
+
+  it('lets a body of exactly the limit through, and takes a custom limit', async () => {
+    expect((await limited(fakeEvent({ routeKey: 'POST /v1/a', body: 'x'.repeat(MAX_BODY_BYTES) }))).statusCode).toBe(
+      204,
+    )
+    expect((await limited(fakeEvent({ routeKey: 'POST /v1/small', body: '12345' }))).statusCode).toBe(413)
+    expect((await limited(fakeEvent({ routeKey: 'POST /v1/small', body: '1234' }))).statusCode).toBe(204)
+    expect(ran).toEqual(['a', 'small'])
   })
 })

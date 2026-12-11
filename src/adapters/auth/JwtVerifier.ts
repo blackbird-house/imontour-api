@@ -1,5 +1,10 @@
 /**
  * JWT verifier adapter: Cognito tokens (JWKS) in deployed environments, HS256 tokens (`npm run token`) locally.
+ * Deployed Lambda handlers never call it (API Gateway's JWT authorizer has checked the token); it is the
+ * `APP_ENV=local` path of `adapters/http/auth.ts`.
+ *
+ * Audience: an ID token carries `aud`; a Cognito access token has no `aud` and names the app client in
+ * `client_id` instead. Like API Gateway's JWT authorizer, a token without `aud` is checked on `client_id`.
  */
 
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose'
@@ -37,6 +42,13 @@ function guardKeyFetch(getKey: JWTVerifyGetKey): JWTVerifyGetKey {
   }
 }
 
+/** `aud` names the audience; with no `aud` at all, `client_id` must (a Cognito access token). */
+function hasAudience(payload: JWTPayload, audience: string): boolean {
+  const { aud } = payload
+  if (aud !== undefined) return Array.isArray(aud) ? aud.includes(audience) : aud === audience
+  return payload.client_id === audience
+}
+
 export class JwtVerifier implements IdentityVerifier {
   private readonly secretKey?: Uint8Array
   private readonly resolveKey?: JWTVerifyGetKey
@@ -57,9 +69,9 @@ export class JwtVerifier implements IdentityVerifier {
   async verify(token: string): Promise<Identity> {
     let payload: JWTPayload
     try {
+      // The audience is checked below, so a Cognito access token (client_id, no aud) is accepted too.
       const opts = {
         issuer: this.config.issuer,
-        audience: this.config.audience,
         clockTolerance: 60,
         requiredClaims: ['exp', 'sub'],
         algorithms: this.algorithms,
@@ -72,6 +84,8 @@ export class JwtVerifier implements IdentityVerifier {
       if (err instanceof ServiceUnavailableError) throw err
       throw new UnauthorizedError()
     }
+
+    if (!hasAudience(payload, this.config.audience)) throw new UnauthorizedError()
 
     const { sub, iss, email, email_verified: emailVerified } = payload
     if (typeof iss !== 'string' || typeof sub !== 'string' || sub === '' || sub.length > MAX_SUBJECT_LENGTH) {

@@ -1,11 +1,10 @@
-/** Cognito adapter for IdentityProviderAdmin: deletes the user-pool user when an account is deleted. */
+/**
+ * Cognito adapter for IdentityProviderAdmin: deletes the user-pool user when an account is deleted.
+ * The SDK client is loaded on first use, not when the module loads: every HTTP function bundles the composition
+ * root, and only account deletion needs Cognito, so the other functions never load it at cold start.
+ */
 
-import {
-  AdminDeleteUserCommand,
-  CognitoIdentityProviderClient,
-  ListUsersCommand,
-  UserNotFoundException,
-} from '@aws-sdk/client-cognito-identity-provider'
+import type { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider'
 import type { Identity } from '../../domain/users/User.js'
 import type { IdentityProviderAdmin } from '../../application/ports/IdentityProviderAdmin.js'
 import { NoopIdentityProviderAdmin } from './NoopIdentityProviderAdmin.js'
@@ -15,19 +14,24 @@ const COGNITO_SUB = /^[0-9A-Za-z-]{1,128}$/
 
 export class CognitoIdentityProviderAdmin implements IdentityProviderAdmin {
   private readonly issuer: string
-  private readonly client: CognitoIdentityProviderClient
+  private readonly region: string
+  private client: CognitoIdentityProviderClient | undefined
 
   constructor(
     private readonly config: { userPoolId: string },
     client?: CognitoIdentityProviderClient,
   ) {
-    const region = config.userPoolId.split('_')[0]
-    this.issuer = `https://cognito-idp.${region}.amazonaws.com/${config.userPoolId}`
-    this.client = client ?? new CognitoIdentityProviderClient({ region })
+    this.region = config.userPoolId.split('_')[0]!
+    this.issuer = `https://cognito-idp.${this.region}.amazonaws.com/${config.userPoolId}`
+    this.client = client
   }
 
   async deleteIdentity(identity: Identity): Promise<void> {
     if (identity.issuer !== this.issuer || !COGNITO_SUB.test(identity.subject)) return
+
+    const { AdminDeleteUserCommand, CognitoIdentityProviderClient, ListUsersCommand, UserNotFoundException } =
+      await import('@aws-sdk/client-cognito-identity-provider')
+    this.client ??= new CognitoIdentityProviderClient({ region: this.region })
 
     // ListUsers, not AdminGetUser: it does not count the user as active this month.
     const { Users } = await this.client.send(

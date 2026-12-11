@@ -3,7 +3,7 @@
  *
  * Deployed (dev, staging, prod): API Gateway's JWT authorizer has already verified the token, so this only reads
  * `requestContext.authorizer.jwt.claims` (`iss`, `sub`) and resolves our userId through the IdentityRepository port,
- * the way the Hono bearer middleware does today. An event without claims is 401: never verify a bearer here.
+ * as the Hono bearer middleware did. An event without claims is 401: never verify a bearer here.
  *
  * Local only (`APP_ENV=local`): `sam local` does not run JWT authorizers, so the bearer token is verified with the
  * given verifier (JwtVerifier with AUTH_JWT_SECRET, tokens from `npm run token`). Other environments drop the

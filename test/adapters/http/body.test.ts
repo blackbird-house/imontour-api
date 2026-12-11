@@ -3,7 +3,6 @@ import { z, ZodError } from 'zod'
 import { MAX_BODY_BYTES, parseJsonBody, parseParams, parseQuery, readJson } from '../../../src/adapters/http/body.js'
 import { HttpError } from '../../../src/adapters/http/errors.js'
 import { NotFoundError } from '../../../src/domain/shared/errors.js'
-import { MAX_BODY_BYTES as APP_MAX_BODY_BYTES } from '../../../src/adapters/hono/App.js'
 import { fakeEvent, jsonEvent } from './fixtures.js'
 
 function caught(fn: () => unknown): unknown {
@@ -101,8 +100,7 @@ describe('readJson', () => {
     expect(() => readJson(jsonEvent('POST /v1/x', padded))).not.toThrow()
   })
 
-  it('is the same limit the Hono app uses', () => {
-    expect(APP_MAX_BODY_BYTES).toBe(MAX_BODY_BYTES)
+  it('is 1 MiB, the limit the Hono app used', () => {
     expect(MAX_BODY_BYTES).toBe(1024 * 1024)
   })
 })
