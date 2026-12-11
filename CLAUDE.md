@@ -83,13 +83,14 @@ The layers and their import rules are in [`docs/architecture/layering.md`](docs/
 - `domain` (entities, rules, domain errors) imports nothing outside `domain`.
 - `application` holds the use cases (`application/<area>/`, one class per use case) and the driven ports they need; it imports only `domain`, never a framework.
 - `adapters` implement the ports and drive the use cases: `http` (Lambda kit), `hono` (the running HTTP app until serverless/4.6), `dynamo`, `auth`, `config`, `push`, `system`. Only they know HTTP status codes or DynamoDB.
-- Time and ids come from the `Clock` and `IdGenerator` ports.
+- Use cases get time and ids from the `Clock` and `IdGenerator` ports (plan 3.9).
+- `src/schemas` (Zod shapes for the HTTP edge) is part of the HTTP adapters' contract; it moves to `adapters/http/contract` in serverless/4.6.
 - Only the composition root builds concrete adapters: the Lambda entry points in `api/` and `src/handlers/`.
 
 ## Testing
 
 - **Where tests live:** in `test/`, mirroring `src/` (`test/domain`, `test/application`, `test/adapters/<adapter>`). Shared helpers are in `test/helpers/`: `fakeDynamo.ts` (in-memory DynamoDB client), `fakePorts.ts` (fixed clock, sequential ids, in-memory trip repository) and `memoryApp.ts` (the Hono app over in-memory adapters).
-- **Domain and use-case tests** use fake ports only: no AWS, no HTTP.
+- **Domain and use-case tests** use the fakes in `test/helpers/fakePorts.ts`.
 - **API tests:** the black-box tests in `test/api/` run only when asked.
 - **Dates:** date tests inject a fixed clock and work in UTC. The suite does not pin `TZ` yet, so don't depend on the machine's time zone.
 
