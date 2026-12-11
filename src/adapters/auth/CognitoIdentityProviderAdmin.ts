@@ -6,8 +6,8 @@ import {
   ListUsersCommand,
   UserNotFoundException,
 } from '@aws-sdk/client-cognito-identity-provider'
-import type { Identity } from '../domain/users/User.js'
-import { NoopIdentityProviderAdmin, type IdentityProviderAdmin } from './IdentityProviderAdmin.js'
+import type { Identity } from '../../domain/users/User.js'
+import { NoopIdentityProviderAdmin, type IdentityProviderAdmin } from '../../application/ports/IdentityProviderAdmin.js'
 
 /** Cognito subs are UUIDs; anything else is not ours and never goes into a ListUsers filter. */
 const COGNITO_SUB = /^[0-9A-Za-z-]{1,128}$/

@@ -5,7 +5,7 @@
  */
 
 import { ZodError } from 'zod'
-import { ServiceUnavailableError, UnauthorizedError } from '../../auth/JwtVerifier.js'
+import { ServiceUnavailableError, UnauthorizedError } from '../auth/JwtVerifier.js'
 import {
   DuplicateTripError,
   NotFoundError,

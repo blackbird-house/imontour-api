@@ -1,6 +1,6 @@
 import { exportPKCS8, generateKeyPair, jwtVerify, decodeProtectedHeader } from 'jose'
 import { describe, expect, it } from 'vitest'
-import { AppleTokenRevoker, NoopAppleRevoker } from '../../src/auth/AppleRevoker.js'
+import { AppleTokenRevoker, NoopAppleRevoker } from '../../../src/adapters/auth/AppleTokenRevoker.js'
 
 const { publicKey, privateKey } = await generateKeyPair('ES256', { extractable: true })
 const pem = await exportPKCS8(privateKey)

@@ -13,7 +13,7 @@ import {
   PreconditionRequiredError,
   StaleRevisionError,
 } from '../../domain/shared/errors.js'
-import { ServiceUnavailableError, UnauthorizedError } from '../../auth/JwtVerifier.js'
+import { ServiceUnavailableError, UnauthorizedError } from '../../adapters/auth/JwtVerifier.js'
 
 export class HttpApiError extends Error {
   constructor(

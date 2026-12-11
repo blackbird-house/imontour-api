@@ -3,7 +3,7 @@
  * Implementations live alongside this file (CognitoVerifier, etc.).
  */
 
-import type { Identity } from '../domain/users/User.js'
+import type { Identity } from '../../domain/users/User.js'
 
 export interface IdentityVerifier {
   verify(token: string): Promise<Identity>

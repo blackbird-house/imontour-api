@@ -8,7 +8,7 @@ import {
   type CognitoIdentityProviderClient,
 } from '@aws-sdk/client-cognito-identity-provider'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createIdentityProviderAdmin } from '../../src/auth/CognitoIdentityProviderAdmin.js'
+import { createIdentityProviderAdmin } from '../../src/adapters/auth/CognitoIdentityProviderAdmin.js'
 import { createMemoryApp } from '../helpers/memoryApp.js'
 
 const POOL = 'eu-north-1_AbC123'

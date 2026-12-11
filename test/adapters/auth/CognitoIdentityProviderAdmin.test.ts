@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest'
 import {
   CognitoIdentityProviderAdmin,
   createIdentityProviderAdmin,
-} from '../../src/auth/CognitoIdentityProviderAdmin.js'
-import { NoopIdentityProviderAdmin } from '../../src/auth/IdentityProviderAdmin.js'
+} from '../../../src/adapters/auth/CognitoIdentityProviderAdmin.js'
+import { NoopIdentityProviderAdmin } from '../../../src/application/ports/IdentityProviderAdmin.js'
 
 const POOL = 'eu-north-1_AbC123'
 const ISSUER = `https://cognito-idp.eu-north-1.amazonaws.com/${POOL}`

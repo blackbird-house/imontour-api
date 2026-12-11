@@ -1,6 +1,6 @@
 import { SignJWT } from 'jose'
 import { describe, expect, it } from 'vitest'
-import { JwtVerifier } from '../../src/auth/JwtVerifier.js'
+import { JwtVerifier } from '../../../src/adapters/auth/JwtVerifier.js'
 
 const issuer = 'https://issuer.test'
 const audience = 'client-id'

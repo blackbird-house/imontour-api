@@ -10,7 +10,7 @@ import {
   unprocessable,
   unsupportedMediaType,
 } from '../../../src/adapters/http/errors.js'
-import { ServiceUnavailableError, UnauthorizedError } from '../../../src/auth/JwtVerifier.js'
+import { ServiceUnavailableError, UnauthorizedError } from '../../../src/adapters/auth/JwtVerifier.js'
 import {
   DuplicateTripError,
   NotFoundError,

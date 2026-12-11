@@ -3,8 +3,8 @@
  */
 
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose'
-import type { Identity } from '../domain/users/User.js'
-import type { IdentityVerifier } from './IdentityVerifier.js'
+import type { Identity } from '../../domain/users/User.js'
+import type { IdentityVerifier } from '../../application/ports/IdentityVerifier.js'
 
 export type JwtConfig = {
   issuer: string

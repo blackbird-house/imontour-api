@@ -13,8 +13,8 @@ import {
   ProviderTokenVerifier,
   parseUsername,
   type ProviderIdentity,
-} from '../auth/ProviderTokenVerifier.js'
-import type { UsedTokenStore } from '../auth/UsedTokenStore.js'
+} from '../adapters/auth/ProviderTokenVerifier.js'
+import type { UsedTokenStore } from '../application/ports/UsedTokenStore.js'
 import { createDynamoClient } from '../adapters/dynamo/client.js'
 import { DynamoUsedTokenStore } from '../adapters/dynamo/DynamoUsedTokenStore.js'
 

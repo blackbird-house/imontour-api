@@ -6,7 +6,7 @@ import {
   ProviderTokenVerifier,
   parseUsername,
   usernameFor,
-} from '../../src/auth/ProviderTokenVerifier.js'
+} from '../../../src/adapters/auth/ProviderTokenVerifier.js'
 
 const APPLE_ISS = 'https://appleid.apple.com'
 const APPLE_AUD = 'com.example.imontour'

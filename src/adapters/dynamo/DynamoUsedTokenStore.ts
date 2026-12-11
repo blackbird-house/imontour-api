@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto'
 import { PutCommand } from '@aws-sdk/lib-dynamodb'
-import type { UsedTokenStore } from '../../auth/UsedTokenStore.js'
+import type { UsedTokenStore } from '../../application/ports/UsedTokenStore.js'
 import { tableKeys, type DynamoDb } from './client.js'
 
 /** Longer than any token is accepted (10 minutes from `iat` plus 60 s clock tolerance). */
