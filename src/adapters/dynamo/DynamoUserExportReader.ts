@@ -1,10 +1,11 @@
 /**
  * DynamoDB adapter for UserExportReader.
  * A user's data is one Query on pk = USER#<id>, followed to the last page. The email lookup is a
- * Scan filtered on email (admin use, low frequency), also followed to the last page.
+ * Query on the EMAIL#<normalised email> partition (one lookup item per user), also followed to the
+ * last page. No Scan, no index (ADR 0002).
  */
 
-import { QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb'
+import { QueryCommand } from '@aws-sdk/lib-dynamodb'
 import type { UserExportReader, UserExport } from '../../application/admin/UserExportReader.js'
 import type { Destination } from '../../domain/trips/Trip.js'
 import { tableKeys, type DynamoDb } from './client.js'
@@ -40,29 +41,13 @@ export class DynamoUserExportReader implements UserExportReader {
   ) {}
 
   async findByEmail(email: string): Promise<UserExport[]> {
-    // A Scan reads at most 1 MB per call and applies the filter afterwards, so a page can be empty
-    // while later pages hold matches: follow LastEvaluatedKey to the end.
-    // TODO(owner): a GSI on the normalized email of PROFILE items would replace this table scan,
-    // but it is a template.yaml and provisioned-capacity change, so the owner decides.
-    const userItems: UserItem[] = []
-    let startKey: Record<string, unknown> | undefined
-    do {
-      const page = await this.db.send(
-        new ScanCommand({
-          TableName: this.tableName,
-          FilterExpression: 'sk = :sk AND email = :email',
-          ExpressionAttributeValues: { ':sk': tableKeys.profileSk(), ':email': email.toLowerCase() },
-          ExclusiveStartKey: startKey,
-        }),
-      )
-      userItems.push(...((page.Items ?? []) as UserItem[]))
-      startKey = page.LastEvaluatedKey
-    } while (startKey)
+    const userIds = await this.findUserIds(email)
+    const users = await Promise.all(userIds.map((id) => this.readUserItems(id)))
 
-    return Promise.all(
-      userItems.map(async (u) => {
-        const userId = u.userId
-        const items = await this.readUserItems(userId)
+    const exports = await Promise.all(
+      users.map(async (items) => {
+        const u = items.find((i) => i.sk === tableKeys.profileSk()) as UserItem | undefined
+        if (!u) return null // a lookup item whose profile is gone: nothing to export
         const identities = items
           .filter((i) => (i as { sk: string }).sk.startsWith('IDENTITY#'))
           .map((i) => {
@@ -105,6 +90,26 @@ export class DynamoUserExportReader implements UserExportReader {
         }
       }),
     )
+    return exports.filter((e): e is UserExport => e !== null)
+  }
+
+  /** The ids of the users whose lookup item sits in the EMAIL# partition, across all pages. */
+  private async findUserIds(email: string): Promise<string[]> {
+    const userIds: string[] = []
+    let startKey: Record<string, unknown> | undefined
+    do {
+      const page = await this.db.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          KeyConditionExpression: 'pk = :pk',
+          ExpressionAttributeValues: { ':pk': tableKeys.emailPk(email) },
+          ExclusiveStartKey: startKey,
+        }),
+      )
+      for (const item of page.Items ?? []) userIds.push((item as { userId: string }).userId)
+      startKey = page.LastEvaluatedKey
+    } while (startKey)
+    return userIds
   }
 
   /** Every item under pk = USER#<id>, across all pages. */

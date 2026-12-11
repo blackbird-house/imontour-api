@@ -19,7 +19,9 @@
         "details": "Layer: domain (src/domain/chat/: Conversation, Message, Content, Person, Settings, Reaction, Block, Report, MediaRef, ChatEvent and their rules), adapters/dynamo (tableKeys builders and the layout comment in client.ts), docs/chat/data-model.md. No template.yaml change in this task. Replaces the old Postgres migration; there is no schema to migrate, only key conventions. Proposed layout (single table, the pattern the user, trip and device items already use):\n- Settings: chatSettings {readReceipts, whoCanMessage} on the existing PROFILE item (pk=USER#<id>, sk=PROFILE); defaults are applied on read, so nothing is written until a person changes them.\n- Conversation (decision 10): id derived from the two sorted person ids (for example a UUIDv5 over '<a>:<b>', self-chat is '<a>:<a>'; the hash needs node:crypto, so it sits behind a port or in src/uuid.ts, not in the domain), item pk=CONV#<id> sk=META {members, createdAt, lastSequence, lastMessage summary, request {recipientId, status, sentBeforeAccept}}, created with attribute_not_exists(pk).\n- Membership, one per person: pk=USER#<me> sk=CONV#<id> {otherId, status accepted|request, readPosition, lastActivityAt, lastSequence, hidden}. The inbox is a Query on lsi1 with lsi1sk = CONVACT#<lastActivityAt>#<id> on each membership (ADR 0002).\n- Message: pk=CONV#<id> sk=MSG#<sequence, zero-padded to 12> {messageId, senderId, content, sentAt, reactions {personId: emoji}}; history is a Query with ScanIndexForward=false. Idempotency guard pk=CONV#<id> sk=MSGID#<messageId> {sequence, bodyHash}, written with attribute_not_exists in the same transaction.\n- Sequence (gap-free): read META consistently, then one transaction that updates META with lastSequence = :n + 1 conditioned on lastSequence = :n and puts MSG#<n+1>; a lost race retries.\n- Event log (decision 1): pk=EVENTS#<personId> sk=<cursor, zero-padded> {type, payload, expiresAt} with a 7-day TTL (the table already has TTL on expiresAt, free), and a head item pk=EVENTS#<personId> sk=HEAD {last} that the same transaction increments, so cursors increase per person.\n- Block: pk=USER#<blocker> sk=BLOCK#<blockedId>; 'has B blocked A' is one GetItem.\n- Media: pk=MEDIA#<id> sk=META {ownerId, purpose, kind, status, objectKeys, attachedTo, expiresAt while pending}.\n- Report: pk=REPORT#<id> sk=META {evidence copy}, plus pk=REPORTS sk=OPEN#<createdAt>#<id> for the operator's list (low volume, one partition is fine).\nWrite cost: a transaction costs 2 WCU per item per KB. One text message touches about 9 items (META, MSG, MSGID, two memberships, two events, two event heads), so roughly 18 WCU, more for long texts. The table has 5 WCU in dev and staging and 15 in prod (25/25 in total, already all allocated, see the serverless plan): burst capacity absorbs single sends, but prod sustains under one message a second. Write this sizing into data-model.md per ADR 0003: capacity stays at the free shares; do not change it here. Also record which items set lsi1sk and its format (ADR 0002, KEYS_ONLY); timestamps in lsi1sk are fixed-width UTC ISO with milliseconds, so string order is time order. Trip snapshots are not stored in the message item until D3 is decided.\nUpdate docs/legal's data inventory with the new item kinds. Tests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events.\nSelf-chat ('<a>:<a>') has one membership, one event and one head increment per change: a transaction must never name one item twice.",
         "testStrategy": "Unit tests on the domain: the conversation id is the same for (a,b) and (b,a) and differs for (a,a); sequence and cursor encodings sort as strings in numeric order; content validation rejects unknown kinds. tableKeys builders have a test each. A test in test/adapters/dynamo/ checks that no new item writes an attribute named like an index key (gsi*/lsi*) other than lsi1sk in the formats data-model.md lists (ADR 0002).",
         "priority": "high",
-        "dependencies": [1],
+        "dependencies": [
+          1
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -30,7 +32,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\n- GET /v1/chat/me returns {id, handle|null, displayName, avatarUrl|null, settings}; handle, displayName and the avatar come from the PROFILE item (follow/3, follow/10); settings default to readReceipts true, whoCanMessage 'anyone' with no write.\n- PATCH /v1/chat/me changes settings only (decision 4 and 11: readReceipts, whoCanMessage). An update expression on chatSettings; unknown enum values are rejected on write.\n- Not built: GET /v1/chat/handles/{handle} and GET /v1/chat/availability. People are found with GET /v1/profiles/{handle} (follow/5) and handles are claimed with PUT /v1/me/handle (follow/3); build follow/2 and follow/3 first.\n- POST /v1/chat/people:lookup {ids} (at most 50 uuids): one BatchGetItem on PROFILE items, retrying UnprocessedKeys; unknown ids are omitted, people who blocked the caller are omitted (hook for chat/9), a deleted person is {id, deleted: true} with no handle or name (decision 3).\nLeave rate-limit hooks for chat/12.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. Read cost: one BatchGetItem of up to 50 small items.",
         "testStrategy": "Use case and route tests: the first GET shows the defaults and the shared handle (null until claimed) and writes nothing; PATCH changes only settings and rejects an unknown whoCanMessage; lookup of 51 ids is 422; unknown ids are omitted; a deleted person comes back as deleted: true; unauthenticated is 401. Adapter test: UnprocessedKeys are retried until empty.",
         "priority": "high",
-        "dependencies": [2],
+        "dependencies": [
+          2
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -41,7 +45,10 @@
         "details": "Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) first. Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\n- Create-or-get (decision 10): the id is derived from the sorted pair (chat/2). PutItem META and both memberships in one transaction with attribute_not_exists(pk) on META; when the condition fails, read and return the existing conversation. Both callers get 200 with the same conversation. Design here how the client's id in PUT /v1/chat/conversations/{id} relates to the derived id (for example: the path id is ignored and the response carries the derived id) record it in docs/ios-chat-answers.md, and tell the app team before building, since it changes their contract.\n- whoCanMessage 'nobody_new' (decision 5): creating a conversation with such a person, when none exists yet, is 403 messaging_not_allowed; existing conversations are unaffected. Never reveals a block (chat/9 decides the shape).\n- GET /v1/chat/conversations?limit&cursor: a Query on lsi1 (pk = USER#<me>, begins_with(lsi1sk, 'CONVACT#'), ScanIndexForward false), then one BatchGetItem for the page's memberships (the index holds keys only); every send updates lsi1sk on both memberships, and a read-position update never changes lastActivityAt or lsi1sk, so it writes no index entry (ADR 0002). Index pages are capped at 100 (one BatchGetItem); items deleted between the Query and the BatchGetItem are skipped; when the use case drops people after the BatchGetItem (hidden or blocked), it keeps querying until the page is full or the index ends. Each item: other (Person|null, deleted: true for a deleted account), status, lastMessage, unreadCount (lastSequence minus readPosition minus the size of removedUnread, a number set of unsent sequences above readPosition; chat/6 adds to it, and a read removes the sequences at or below upTo), readPosition, otherReadPosition (null if receipts are off or self-chat), updatedAt. Hidden (blocked) ones are left out. Keep the index behind the repository so the use case does not change.\n- GET /v1/chat/conversations/{id}: 404 for a non-participant, the same as missing.\n- POST .../accept and .../decline: only on the caller's membership in status 'request', conditioned on that status; decline tells the sender nothing.\n- PUT .../read {upTo}: update the caller's membership with readPosition = :upTo conditioned on readPosition < :upTo (never backwards) and upTo <= lastSequence (decide clamp or 422 and document it), and write read_changed for the other person (chat/11).\nThe request rule (decision 5, used by chat/5): the first message from a person with no accepted conversation makes the recipient's membership status 'request'; the sender sees an ordinary conversation.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Use case tests with fakes and adapter tests: create is idempotent; (a,b) and (b,a) give the same conversation; two concurrent creates leave one META item and both callers get 200 with it; self-chat is unique per person; 'nobody_new' gives 403 messaging_not_allowed for a new pair only; list order and cursor paging stay stable when activity changes between pages; the recipient sees 'request' and the sender does not; accept and decline need 'request' status; the read position never moves backwards; unreadCount stays right after an unsend and a read below or above the removed sequence; a non-participant gets 404 on every call. Self-chat writes one membership item.",
         "priority": "high",
-        "dependencies": [2, 3],
+        "dependencies": [
+          2,
+          3
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -52,7 +59,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\n- PUT /v1/chat/conversations/{id}/messages/{messageId} {content}. Content: text (at most 4,000 characters, 422 text_too_long), image or video (mediaId, chat/8), trip (chat/7). Unknown kinds are 422.\n- One TransactWriteCommand (chat/2 layout): META update lastSequence = :n + 1 conditioned on lastSequence = :n; Put MSG#<n+1> (with reactions: {} so chat/6 can SET a map key); Put MSGID#<messageId> with attribute_not_exists; update both memberships (lastActivityAt, lastSequence, lastMessage); the events and event heads for both people (chat/11). The sequence comes only from META, never from reading the newest message. On a cancelled transaction: if MSGID exists, read it and return the stored message (200) when the body hash matches, 409 when it differs; otherwise reread META and retry (at most 3 times, then 503).\n- Request limit (decision 5): while the recipient's membership is 'request', the sender may send 1 message; a second is 403 request_pending (a condition on request.sentBeforeAccept in the same transaction).\n- A message to a person who blocked the sender succeeds the same way for the sender and is never delivered: no event, no unread, no push for the recipient (chat/9 adds the ConditionCheck and the branch).\n- GET .../messages?limit&cursor: Query pk=CONV#<id>, begins_with(sk, 'MSG#'), ScanIndexForward=false, cursor on the sequence; reactions as full lists {emoji, personIds} (decision 6), built from the item's reactions map.\n- 413 above the body cap; 429 with Retry-After from chat/12.\nWrite cost per send is about 18 to 22 WCU for a short text in a transaction (chat/2). ADR 0003: measure the consumed capacity of one send on DynamoDB Local (ReturnConsumedCapacity) and report it in the PR, and map a throttled request (ProvisionedThroughputExceededException) to 503 with Retry-After in adapters/http/errors.ts. The owner then chooses between rebalancing and on-demand for prod before chat ships.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Adapter tests (fakeDynamo, then DynamoDB Local): 20 concurrent sends to one conversation give sequences 1..20 with no duplicate or gap; the same message id sent twice stores one MSG item and returns the same sequence; the same id with a different body is 409; 4,001 characters is 422 text_too_long; a second message while the request is pending is 403 request_pending; history paging returns every message exactly once while new messages arrive; a non-participant gets 404. Route tests for status codes and the error envelope. A self-chat send names each item once and succeeds.",
         "priority": "high",
-        "dependencies": [4],
+        "dependencies": [
+          4
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -63,7 +72,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\n- DELETE .../messages/{messageId} (decision 7, removal): only the sender (403 otherwise, 404 for a non-participant); 204; idempotent for an already removed message. Find the sequence through MSGID#<messageId>, then one transaction deletes MSG#<seq> (conditioned on senderId = :me), adds the sequence to the recipient's removedUnread (chat/4) with ADD, conditioned on readPosition < :seq (if a read already passed it, the retry skips that update), and writes message_removed for both people. The MSGID guard stays, marked removed, so a retried send cannot bring the message back; that retry answers 410 message_removed (record it for the app team). There is no 'unsent' field. History gets a hole at that sequence; the event tells the app. Report evidence (chat/10) is a separate copy and survives. Media attached only to that message is marked removed and its objects deleted (chat/8).\n- PUT .../messages/{messageId}/reaction {emoji}: update MSG#<seq> SET reactions.#me = :emoji (one per person, replacing the previous), conditioned on attribute_exists(pk); writes reaction_changed. The emoji must be exactly one grapheme cluster that is an emoji (Intl.Segmenter plus an emoji property check, ZWJ sequences and skin tones included), as a domain rule; 422 otherwise.\n- DELETE .../reaction: REMOVE reactions.#me, idempotent; reaction_changed with emoji null.\n- Reactions to a person who blocked me are not delivered to them (chat/9).\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Tests: unsend by a non-sender is 403; unsending twice is 204 both times; a removed message is gone from history with its reactions and a message_removed event reaches both people; resending the same message id after unsend answers 410 message_removed and does not recreate it; a second emoji replaces the first; a table test accepts 👍, 👨‍👩‍👧, 👍🏽 and rejects 'a', '👍👍', ''; a reaction on a missing message is 404.",
         "priority": "medium",
-        "dependencies": [5],
+        "dependencies": [
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -74,7 +85,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nValidation (decision 9): reuse the trip domain rules in src/domain/trips/Trip.ts for the declared schemaVersion (only 1; others 422 snapshot_invalid), cap 256 KB (413 snapshot_too_large), optional title beside it. Reuse, do not copy, so a future schemaVersion upgrade is made in one place; note in docs/backlog.md that chat snapshots must keep being accepted for old versions. The snapshot is independent: no reference to the sender's trip item, no access grant; editing or deleting the source trip never changes it. The receiver saves a copy with POST /v1/trips.\nStorage needs the owner's decision D3 before this task starts:\n(a) Recommended: the snapshot is an S3 object (the chat/8 bucket, key snapshots/<conversationId>/<messageId>.json, written before the send transaction, idempotent on the key) and the message holds its key; history returns a reference and the snapshot is read with its own GET, so a page of snapshots never nears the 6 MB Lambda response limit. Snapshots live under the snapshots/ prefix with no pending tag and no lifecycle expiry, so a committed message can never lose its snapshot. A send that fails after the upload leaves an orphan (at most 256 KB, one per failed attempt); accept these, and list a sweep that deletes snapshots no message references in docs/backlog.md. Option (a) needs chat/8's ObjectStore and bucket, so build chat/8 first (the dependency list is kept as it was). Costs one S3 PUT ($0.005 per 1,000) and no extra DynamoDB capacity.\n(b) Inline in the MSG item (fits under the 400 KB item limit): a 256 KB snapshot costs about 256 WCU, doubled in the send transaction, which is far beyond the table's 5 to 15 WCU and would throttle every other write while burst capacity lasts.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "A valid v1 snapshot is stored and returned byte-for-byte equal; schemaVersion 2 is 422 snapshot_invalid; over the cap is 413 snapshot_too_large; an invalid destination is 422; editing or deleting the source trip leaves the message identical; with (a), a retried send writes the object once and a fake object store records it; nothing in the message refers to the trip item.",
         "priority": "medium",
-        "dependencies": [5],
+        "dependencies": [
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -85,7 +98,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nNeeds D4 (a new S3 bucket in template.yaml) before the adapter is deployed; the use cases and a fake object store can be built first. Port: an ObjectStore in src/application/ports/ (signed PUT and GET URLs, head, ranged read, copy, delete, tagging); adapter src/adapters/s3/ (add 's3' to the layering table and to the architecture test's allowed SDK places in the same change, a layering-rule change the owner approves).\n- POST /v1/chat/media {purpose: message|avatar (follow decision 3; default message), kind, contentType, bytes, width, height, durationSeconds?}: check the limits of decision 8 (photo JPEG or HEIC, 10 MB, long edge 2,048 px; video MP4 or MOV, 100 MB, 60 s; thumbnail JPEG, 200 KB, long edge 512 px; avatar is a photo only) with 413 or 422 naming the limit. Put MEDIA#<id> META {status pending, expiresAt a few hours out (TTL)} and return {mediaId, upload: {url, method, headers, expiresAt}, thumbnailUpload: {...}}: two short-lived signed PUT URLs that require the declared content type and length and the tag state=pending.\n- POST /v1/chat/media/{mediaId}/complete {placeholder}: HeadObject both objects and recheck type and size; read the dimensions from the image header (JPEG SOF; HEIC's ispe box) and the video duration from the MP4 boxes with ranged GETs (never the whole object); refuse what is over the limits; remove the pending tag; set status ready. The app makes the thumbnail and the placeholder (decision 8), so no Lambda image work. Returns MediaRef {id, width, height, durationSeconds, bytes, thumbnailUrl, url, urlExpiresAt, placeholder}.\n- GET /v1/chat/media/{mediaId}: fresh signed URLs for a participant of the conversation that holds it, the uploader before it is attached, or (avatar) anyone allowed to see the profile; 404 if removed.\n- Attach (chat/5): the send transaction updates MEDIA#<id> conditioned on status = ready, ownerId = :me and attribute_not_exists(attachedTo) (422 media_not_usable).\n- Cleanup without a scheduler: TTL deletes pending MEDIA items, and an S3 lifecycle rule expires objects tagged state=pending after 1 day (both free).\n- Removal hook: status removed makes GET 404 and turns the message content into {kind: 'removed'} with message_updated (decision 2). The scanner is chat/16.\n- 20 uploads per person per hour, 429 with Retry-After (decision 8): a no-op limiter until chat/12 lands.\n- Decision 3 committed this task to an S3 storage budget alert; it is a guardrail in infra/aws/, on the stop list, part of D4.\nSigned URLs are never logged and never returned to non-participants.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "With a fake ObjectStore: a ticket is refused for an over-limit size, a disallowed type, a 61 s video and a video avatar; complete refuses a missing object, a wrong type or size, and dimensions over the limit; GET refreshes URLs for a participant and is 404 for a stranger; media cannot be attached twice, by another person, or after expiry; removal turns the message into kind 'removed' and writes message_updated. A template test checks the bucket blocks public access and has the pending-tag lifecycle rule. No test touches real S3.",
         "priority": "high",
-        "dependencies": [5],
+        "dependencies": [
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -96,7 +111,9 @@
         "details": "Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) first. Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\n- PUT /v1/chat/blocks/{personId}: put USER#<me>/BLOCK#<them> (idempotent), set hidden on my membership of our conversation (history kept; unblocking clears it), and end a pending request from them, in one transaction. DELETE removes it. GET lists blocked people (Query on lsi1 with lsi1sk = BLOCK#<createdAt>#<id>, newest first, ADR 0002). Blocking yourself is 422; an unknown person is 404.\n- One domain rule, 'can A reach B', used by every chat path (send, react, read events, create, lookup) so the rules cannot drift; its port reads both block items with one BatchGetItem.\n- The blocked person is never told: their sends get the same response and are stored with undelivered: true on the MSG item (the blocker's history read filters it out and it stays hidden after unblock), but not delivered (no event, no unread, no push, no read position change); their lookup of the blocker is 404 like a missing person; their reactions are not delivered; their create-or-get behaves as if it worked.\n- Race: the delivering send transaction carries a ConditionCheck attribute_not_exists on USER#<recipient>/BLOCK#<sender>; if that is what cancelled it, retry on the non-delivering path. A block that commits first therefore always wins.\n- A block also removes follows and requests both ways and hides each profile from the other; follow/11 wires that through the block hook of follow/5.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Paired tests: after A blocks B, B's send gets the same status and body shape as an unblocked send; A gets no event and A's unread does not change; B's lookup of A is 404 and indistinguishable from a missing person; A's inbox leaves the thread out; unblock restores it with history; block is idempotent; a block that commits between the send's read and its write leaves the message undelivered (fake client injects the race).",
         "priority": "high",
-        "dependencies": [5],
+        "dependencies": [
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -107,7 +124,11 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\n- POST /v1/chat/reports {target: {type:'message', conversationId, messageId} | {type:'person', personId}, reason: spam|harassment|hate|violence|sexual_content|self_harm|illegal|other, note? (at most 500)} → 202. The reporter must be a participant for a message target; for a person target, a shared conversation or the person's profile being visible to the caller (follow decision 5 makes person reports cover the handle, bio and avatar), so reports cannot probe accounts. Record the rule in docs/chat/decisions.md.\n- Evidence: put REPORT#<id>/META with a copy of the reported message and a few around it (or the profile fields), and copy any media objects to an evidence/ prefix in the bucket (ObjectStore.copy), so unsend and cleanup cannot erase them (decision 7). Put REPORTS/OPEN#<createdAt>#<id> for the operator's list.\n- Operator side on the AdminFunction behind the admin API key (src/adapters/http/routes/admin.ts): list open reports (Query REPORTS), read one, mark reviewed (delete the OPEN# item, keep the report), remove a message or media (feeds chat/8's removed state), suspend an account. Write a short runbook in docs/chat/ for the owner, aiming at 24 hours (decision 2).\n- How long evidence is kept is still open with the lawyer review (decision 2); leave no expiry and add the item to docs/release/checklist.md.\n- Rate limit reports per person per day (chat/12).\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events.  IAM permissions and any route or event in template.yaml for this task are owner decision D6 (stop list).",
         "testStrategy": "A message report stores a copy; the sender then unsends and the evidence still holds the original, and its media copy survives; a non-participant reporting a message is 404; an invalid reason is 422; a 501-character note is 422; the operator routes reject a user token and work with the admin key; removing reported media makes GET media 404.",
         "priority": "high",
-        "dependencies": [5, 8, 9],
+        "dependencies": [
+          5,
+          8,
+          9
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -118,7 +139,10 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ChatFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nPart A (no AWS service beyond the table, do first): events are items pk=EVENTS#<personId> sk=<cursor> with expiresAt = now + 7 days, written in the same transaction as the change, cursor from the head item EVENTS#<personId>/HEAD incremented in that transaction (chat/2). One event per recipient: message_created for both people (the sender's echo carries the same message id), message_removed, message_updated, reaction_changed, read_changed, conversation_changed. GET /v1/chat/events?after=<cursor>&limit= is a Query with sk > :after. If the first returned cursor is not after+1, or nothing is returned while HEAD.last > after, the log no longer holds that cursor: answer 410 cursor_expired (the app reloads the inbox and the open thread). No events for a blocked sender (chat/9). TTL is free and may lag up to two days, which only keeps events longer.\nPart B (needs D5): after the transaction commits, the use case calls a LiveEventPublisher port; the adapter (src/adapters/appsync/, a layering-table and architecture-test change the owner approves, like adapters/s3 in chat/8) publishes to the AppSync Events channel /chat/<sub> over HTTPS with IAM (SigV4) auth. Our person id is not the token's sub: the sub is the subject of the person's Cognito identity (USER#<id>/IDENTITY#<cognito issuer>#<sub> items, written at sign-in). Read the recipient's Cognito identities through an IdentityRepository port (cached per invocation) and publish to each of their subs, since a person can hold more than one. If that proves awkward, bring decision 1's channel naming back to the owner rather than changing it here. A failed publish is logged, never fails the request; catch-up covers it. In template.yaml: an AppSync Events API with Cognito auth for subscribe and IAM for publish, the 'chat' channel namespace with a subscribe handler that allows only /chat/<own sub>, and publish permission for ChatFunction. Document the subscription contract in openapi.yaml's description and the README. Before building Part B: check that AppSync Events is offered in eu-north-1 and on the project's plan, and its price there (decision 1 estimates about $0.50 a month at 500 people).\nDelivery is at least once; the app drops duplicates by id. New event types may be added without a version bump.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Part A: two people exchange messages and each log is complete, ordered and echoes the sender's message with the same id; reading after the last cursor returns nothing; a cursor whose events have expired gets 410 cursor_expired; a block suppresses events; a cancelled send transaction leaves no event. Part B with a fake publisher: each committed change publishes once per recipient to /chat/<sub>; a publish error does not fail the send. A template test checks the subscribe handler only allows the caller's own channel. A person with two Cognito identities gets the event on both channels.",
         "priority": "high",
-        "dependencies": [1, 5],
+        "dependencies": [
+          1,
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -129,7 +153,10 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. No new routes.\nA RateLimiter port in src/application/ports/ with a DynamoDB adapter: fixed-window counters pk=RATE#<personId>#<action> sk=<windowStart>, UpdateItem ADD #count :one conditioned on attribute_not_exists(#count) OR #count < :limit (a missing counter must pass, or the first call of every window is refused), expiresAt for TTL cleanup. API Gateway's stage throttling does not know the person, so it stays only as the global guard. Every limited call costs 1 WCU; that write cost is part of owner decision D7 (alternatives: an in-memory limiter per Lambda instance, which is free but leaky, or no per-person limits at launch). Limits live in one constants file in the domain: messages per minute, 20 media tickets per hour (decision 8), lookups per minute, reports per day; the request-stage limit is decision 5's 1 message, enforced in chat/5, not here. Answer 429 rate_limited with Retry-After. Document the limits in the OpenAPI descriptions and the README.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events.  IAM permissions and any route or event in template.yaml for this task are owner decision D6 (stop list).",
         "testStrategy": "Unit tests with a fixed clock: the limit trips on call N+1; Retry-After is the seconds until the window ends; the window resets; limits are per person. Adapter test: the conditional ADD refuses at the limit. A route test shows the 429 envelope and header on messages, lookup, media and reports. The first call of a fresh window passes.",
         "priority": "medium",
-        "dependencies": [3, 5],
+        "dependencies": [
+          3,
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -140,7 +167,11 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/chat/, one use case per class in src/application/chat/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/chat.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/chat.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. No new routes.\nExtend the DeleteAccount use case and its adapters (they already retry UnprocessedItems and fail loudly):\n- Keep the messages the person sent (decision 3); the person reads as {id, deleted: true} with no handle, name or avatar wherever they appear (chat/3).\n- Delete their reactions (REMOVE reactions.<id> on messages they reacted to: track reacted messages on the membership, or scan their conversations' messages; choose and justify the cost), their memberships, chatSettings, BLOCK# items, EVENTS#<id> items, and their pending or unattached media and avatar (items and objects). Devices are already deleted by DELETE /v1/me.\n- Mark the other person's membership and META so the other person sees the deleted state, and write conversation_changed to them.\n- When both people in a conversation have deleted their accounts, delete the conversation (META, MSG#, MSGID#) and its media objects.\n- Media inside kept messages: decision 3 says messages stay, but also that media is kept 'until an account is deleted'. Owner clarification D10 before building; until then, keep media attached to kept messages.\n- Reports by or about the person follow the evidence rule of chat/10.\n- Retry-safe: S3 deletes run after the items, recorded so a failed delete is retried on the next DELETE /v1/me, which stays idempotent (docs/ios-account-answers.md).\n- Export (POST /v1/admin/export, DynamoUserExportReader): add conversations, messages sent and received, and media (signed URLs or keys). Update the docs/legal data inventory and the privacy draft (chat content and media are stored, not end-to-end encrypted, the retention of decision 3 and its legal basis), then npm run legal:check.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events.  IAM permissions and any route or event in template.yaml for this task are owner decision D6 (stop list).",
         "testStrategy": "Adapter tests: after deletion no item outside kept messages references the person (a check over every chat key prefix); the other person's conversation shows the deleted state and gets conversation_changed; the person's unattached media items are gone and the fake object store records the deletes; a conversation where both deleted is gone; a second DELETE /v1/me succeeds; an export of a person with chat data contains it; deleting someone who blocked or reported another person does not break the other side.",
         "priority": "high",
-        "dependencies": [2, 8, 10],
+        "dependencies": [
+          2,
+          8,
+          10
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -151,7 +182,11 @@
         "details": "Deferred (decision 11): mute and notificationPreviews arrive with this task, after the app's first version. Push stage 1 exists: reuse DeviceRepository (src/adapters/dynamo/DynamoDeviceRepository.ts, items USER#<id>/DEVICE#<installId>) and the PushSender port with its APNs adapter (src/adapters/push/). Do not build a second registry or sender; the proposal's /v1/devices/{deviceId} is not built (decisions, device registry). Add only the chat rules, as a use case in src/application/chat/ called after the send commits: push only when the recipient's membership is accepted, the sender is not blocked, the thread is not muted, and per the delivery policy chosen then (for example, skip when the recipient read up to this message already). Payload: sender display name plus the kind ('sent a photo', 'sent a video', 'shared a trip'); the text only when settings.notificationPreviews is true (added to PATCH /v1/chat/me here); no media; conversationId and messageId; badge is the unread total over accepted conversations. Requests never push. A failed push never fails the send; invalid-token cleanup belongs to the device registry. Check the push tag (stage 2) for a shared sending path before starting.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events.  IAM permissions and any route or event in template.yaml for this task are owner decision D6 (stop list).",
         "testStrategy": "With a fake PushSender: an accepted, unblocked conversation produces one push with the right payload; request, blocked and muted cases produce none; previews off carries no text; the badge counts accepted conversations only; a recipient with no device sends nothing and the send still succeeds.",
         "priority": "low",
-        "dependencies": [3, 5, 11],
+        "dependencies": [
+          3,
+          5,
+          11
+        ],
         "status": "deferred",
         "subtasks": []
       },
@@ -162,7 +197,17 @@
         "details": "Layer: src/adapters/http/contract/ (Zod shapes and operations.ts), openapi.yaml and bruno/ (generated), README, test/api. Declare every chat route in operations.ts so npm run openapi regenerates the spec; bump the spec version (minor, additive) and describe the unknown-value rules (clients ignore unknown enum values and event types) and the AppSync Events subscription (channel /chat/<sub>, Cognito token, catch-up with GET /v1/chat/events, 410 cursor_expired). A pinned contract change is on the stop list: changes that break a client stop for the owner. Run npm run openapi and npm run collection, then the :check scripts. README: a chat section (routes, limits, the event transport, the media flow, any new env variable or SSM parameter for the bucket and the AppSync endpoint) in the same change. Update docs/backlog.md (scanning, moderation staffing). Extend test/api/contract.test.ts (run only when the owner asks, against dev): conversation create, send and read history, reaction, unsend, block silent non-delivery, report 202. Before the chat epic goes to develop, the owner revisits capacity with chat/5's measurement (ADR 0003). Tell the app team the spec commit and every difference from their proposal (docs/ios-chat-answers.md).",
         "testStrategy": "npm run openapi:check and npm run collection:check pass; npm run build, lint and format:check are green; the full suite runs once for the epic; the contract suite passes against dev when the owner asks; the Bruno collection runs the chat happy path.",
         "priority": "high",
-        "dependencies": [3, 4, 5, 6, 7, 8, 9, 10, 11],
+        "dependencies": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -173,7 +218,11 @@
         "details": "Not code only; the owner decides parts (decision 2 left them open until release). (1) Upload scanning: malware and known-illegal-content matching. Price the AWS options in eu-north-1 against the $10 cap first (for example Amazon GuardDuty Malware Protection for S3, charged per GB scanned) or an outside service; wire the result into chat/8's complete step so an item is not delivered until it passes, and into the removed state. (2) The report runbook from chat/10: who looks (the owner), how fast (24 hours), what to do for illegal content and who files a legal report (lawyer review). (3) The support email address and where the app links it. (4) Privacy policy and terms for chat (messages and media are stored, not end-to-end encrypted, retention and the legal basis of decision 3, deletion, reporting) in docs/legal, then the lawyer's review before npm run legal publishes them. (5) How long report evidence is kept. Add each open item to docs/release/checklist.md. This task is a gate: chat does not ship to real users until it is done.",
         "testStrategy": "Checklist review with the owner: each item has an owner and a written answer; an end-to-end run with a test file the scanner rejects ends in a 'removed' message; one test report goes through the runbook.",
         "priority": "high",
-        "dependencies": [1, 8, 10],
+        "dependencies": [
+          1,
+          8,
+          10
+        ],
         "status": "pending",
         "subtasks": []
       }
@@ -204,7 +253,9 @@
         "details": "Plan: docs/superpowers/plans/2026-11-26-push-devices.md, Task 2 (steps, interfaces and test names are there; this card only points at it). Spec: docs/superpowers/specs/2026-11-26-push-devices-design.md. Work on branch feat/push-devices, commit locally after the task, do not push or open a PR until asked. Files: src/push/apns.ts. Sandbox vs production host by token environment; provider token cached 50 minutes; 410 and BadDeviceToken/DeviceTokenNotForTopic mean token_invalid; a transport error is failed, never a rejection. No new npm dependencies. Never log a device token.",
         "testStrategy": "npx vitest run test/push/apns.test.ts against a fake transport.",
         "priority": "medium",
-        "dependencies": [1],
+        "dependencies": [
+          1
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -215,7 +266,9 @@
         "details": "Plan: docs/superpowers/plans/2026-11-26-push-devices.md, Task 3 (steps, interfaces and test names are there; this card only points at it). Spec: docs/superpowers/specs/2026-11-26-push-devices-design.md. Work on branch feat/push-devices, commit locally after the task, do not push or open a PR until asked. Files: src/env.ts, src/deps.ts, src/app.ts, src/openapi.ts, src/routes/devices.ts, test helpers, four env/*.env.example. APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY, APNS_TOPIC all or none. PUT answers 200, DELETE always 204; 422 names the field. Auth middleware and body limit move to /v1/me/*.",
         "testStrategy": "npx vitest run test/routes test/env.test.ts test/env.examples.test.ts, then npm run build and npm run lint.",
         "priority": "medium",
-        "dependencies": [2],
+        "dependencies": [
+          2
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -226,7 +279,9 @@
         "details": "Plan: docs/superpowers/plans/2026-11-26-push-devices.md, Task 4 (steps, interfaces and test names are there; this card only points at it). Spec: docs/superpowers/specs/2026-11-26-push-devices-design.md. Work on branch feat/push-devices, commit locally after the task, do not push or open a PR until asked. File: src/routes/devices.ts. Check order: route disabled 404, device lookup 404, sender configured 503, then send. A dead token removes the record and answers 409; a failed or throwing sender is 502, never 500. Literal text only, no trip content.",
         "testStrategy": "npx vitest run test/routes/devices.test.ts, then npm run build and npm run lint.",
         "priority": "medium",
-        "dependencies": [3],
+        "dependencies": [
+          3
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -237,7 +292,9 @@
         "details": "Plan: docs/superpowers/plans/2026-11-26-push-devices.md, Task 5 (steps, interfaces and test names are there; this card only points at it). Spec: docs/superpowers/specs/2026-11-26-push-devices-design.md. Work on branch feat/push-devices, commit locally after the task, do not push or open a PR until asked. Files: src/collection.ts (EXAMPLES for putDevice, deleteDevice, testDevicePush; installId sample path), test/openapi.test.ts, test/api/contract.test.ts, README.md (new Push notifications section, APNS_* variables, Apple Developer portal needs, test route off in prod), docs/legal/data-inventory.md, docs/legal/app-store-privacy-labels.md. Regenerate openapi.yaml and bruno/. Mark stage 1 implemented in the spec header.",
         "testStrategy": "npm run format && npm test && npm run build && npm run lint && npm run openapi:check && npm run collection:check",
         "priority": "medium",
-        "dependencies": [4],
+        "dependencies": [
+          4
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -248,7 +305,9 @@
         "details": "Layer: docs only. Source: docs/api/push-requirements.md in blackbird-house/imontour (sections 2 to 4); stage 1 spec: docs/superpowers/specs/2026-11-26-push-devices-design.md. Design the API and data shape as part of this task. Branch from develop, commit locally, do not push or open a PR until asked. Write docs/push/decisions.md and a short reply. (1) The tick: Vercel Hobby crons run once a day, so the choice is Vercel Pro crons, Supabase pg_cron calling an endpoint, or a GitHub Actions schedule; the user decides (it touches the paid-plan decision in memory and backlog). (2) Reminders for all anchored future trips or only the last-opened one (the app proposes all). (3) Which field the app compares with localRemindersSyncedAt (trips have updatedAt and revision). (4) Time-zone drift between app launches. (5) One install id moved between accounts on a shared iPad. Also ask the app team for the localization key list and argument order.",
         "testStrategy": "Docs only. Every question has a written answer and the user has chosen the tick.",
         "priority": "medium",
-        "dependencies": [5],
+        "dependencies": [
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -259,7 +318,9 @@
         "details": "Source: docs/api/push-requirements.md in blackbird-house/imontour (sections 2 to 4); stage 1 spec: docs/superpowers/specs/2026-11-26-push-devices-design.md. Design the API and data shape as part of this task. Branch from develop, commit locally, do not push or open a PR until asked. A ledger keyed by (device, trip, destination, kind, date) so a retry, a restart or two workers never send twice and an edited trip replaces its pending reminder. Trip starts at 09:00 local, tripStartLeadDays before the first start day (none when 0); leaving soon at 18:00 local the evening before each transition day; never in the past; skip one more than a few hours late. Skip the (device, trip) pair when localReminderTripId matches and the trip has not changed since localRemindersSyncedAt. Reschedule on trip create, replace, rename and delete and on a device change. Payload with loc-keys, thread-id, kind, tripId, destinationId; headers apns-expiration and apns-collapse-id per the request. Runs on the tick chosen in task 6, behind a secret like the admin routes.",
         "testStrategy": "Unit tests with a fixed clock and a fake sender: each kind at the right local time across time zones and DST; lead 0 sends nothing; a late tick skips; a fresh local schedule skips that device only; a second run sends nothing; editing a trip moves the reminder.",
         "priority": "medium",
-        "dependencies": [6],
+        "dependencies": [
+          6
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -270,7 +331,9 @@
         "details": "Source: docs/api/push-requirements.md in blackbird-house/imontour (sections 2 to 4); stage 1 spec: docs/superpowers/specs/2026-11-26-push-devices-design.md. Design the API and data shape as part of this task. Branch from develop, commit locally, do not push or open a PR until asked. Stage 1 already removes dead tokens on send and caps a user at 20 devices; this adds the purge by lastActiveAt and its ledger rows. Document the retention in docs/legal and the privacy draft.",
         "testStrategy": "Repo tests with a fixed clock: 89 days kept, 91 days removed with its ledger rows; the purge is idempotent.",
         "priority": "low",
-        "dependencies": [7],
+        "dependencies": [
+          7
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -281,7 +344,9 @@
         "details": "Source: docs/api/push-requirements.md in blackbird-house/imontour (sections 2 to 4); stage 1 spec: docs/superpowers/specs/2026-11-26-push-devices-design.md. Design the API and data shape as part of this task. Branch from develop, commit locally, do not push or open a PR until asked. Internal only, not in the app's contract: an admin route behind ADMIN_API_KEY (src/routes/admin.ts) or a script, with a dry-run count, a rate limit, and literal title and body per locale with English as the fallback. Never carries trip content. Scheduled sends use the tick from task 6.",
         "testStrategy": "Tests with a fake sender: filters select the right devices; announcements false never receive; dry run sends nothing; a scheduled send goes out once on the tick.",
         "priority": "low",
-        "dependencies": [6],
+        "dependencies": [
+          6
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -292,7 +357,11 @@
         "details": "Layer: openapi.yaml (only if a public route changed), bruno/, README (scheduler, env vars, how to send an announcement), docs/backlog.md, docs/legal. Run the :check scripts. Tell the app team what the server now sends and the key list it uses.",
         "testStrategy": "openapi:check and collection:check pass; build, lint and test are green; README covers every new env var and script.",
         "priority": "low",
-        "dependencies": [7, 8, 9],
+        "dependencies": [
+          7,
+          8,
+          9
+        ],
         "status": "pending",
         "subtasks": []
       }
@@ -323,7 +392,9 @@
         "details": "Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) first. Layer: domain (src/domain/profiles/: Handle and its rules, Profile, FollowState, Relationship, the visibility rule), adapters/dynamo (tableKeys and the layout comment), docs/follow/data-model.md. No template.yaml change in this task. Replaces the old Postgres migration. Proposed layout (single table):\n- PROFILE item (USER#<id>/PROFILE) gains handle, handleChangedAt, bio, avatarMediaId, isPrivate (default false), followerCount and followingCount. Counts are stored and changed with ADD in the same transaction as the follow edge, so a profile read stays one GetItem.\n- Handle owner item pk=HANDLE#<lower-case handle> sk=OWNER {userId, handle as typed, heldUntil?, expiresAt?}, the same pattern as IDENTITY#…/OWNER: a claim is a conditional put, so uniqueness is case-insensitive without an index. A released handle keeps its item with heldUntil = now + 14 days and expiresAt for TTL cleanup; conditions check heldUntil, never TTL (it can lag).\n- Follow edges, one item on each side: USER#<follower>/FOLLOWING#<followee> {state following|requested, createdAt, acceptedAt} and on the followee USER#<followee>/FOLLOWER#<follower> (accepted) or USER#<followee>/FOLLOWREQ#<follower> (requested), so each list and the request list is one Query by prefix and the relationship check is one GetItem.\n- Search words (decision 6): pk=SEARCH#<first 3 characters> sk=<word>#<userId> {userId}, one per normalised word (the handle and up to 4 display-name words, lower case, accents removed); a search is a Query with begins_with(sk, :q).\n- Shared trips: isShared on the trip item, plus a marker USER#<owner>/SHARED#<tripId> {name, updatedAt, summary} kept in step by every trip write, so a profile's shared trips are one Query without reading every trip.\nOrdering: Query results come back in key (id) order. Newest-first lists (followers, following, requests, shared trips) use lsi1 (ADR 0002): the edge items and SHARED# markers set lsi1sk (FOLLOWER#<acceptedAt>#<id>, FOLLOWREQ#<createdAt>#<id>, SHARED#<updatedAt>#<id>, and FOLLOWING#<acceptedAt>#<id> only while the follower's edge is accepted: a requested FOLLOWING# edge has no lsi1sk, so it is not in the index, and accepting sets it in the same transaction). Timestamps in lsi1sk are fixed-width UTC ISO with milliseconds, so string order is time order. Record the formats in data-model.md. Update docs/legal's data inventory. Tests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events.",
         "testStrategy": "Unit tests: handle normalisation (case, the allowed characters, 3 to 30), the search-word normaliser (accents, case, at most 4 name words), tableKeys builders. A test that a released handle's item is only reusable once heldUntil has passed (domain rule over plain data).",
         "priority": "high",
-        "dependencies": [1],
+        "dependencies": [
+          1
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -334,7 +405,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/profiles/, one use case per class in src/application/profiles/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/profiles.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/profiles.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ProfilesFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nShape (decision 1): GET /v1/handles/{handle} → 200 {available, reason?} with reason taken|invalid|reserved. PUT /v1/me/handle {handle}: 409 handle_taken, 422 handle_invalid naming the rule, 429 handle_changed_too_soon with Retry-After. GET /v1/me gains handle.\nRules (decision 1): 3 to 30 of a-z, digits, '.' and '_'; unique case-insensitively, stored as typed; reserved and offensive word lists in the domain (src/domain/profiles/); change at most every 14 days; the old handle held 14 days.\nAvailability: GetItem HANDLE#<lower>; unavailable when it exists and (belongs to someone else or heldUntil is in the future), or the word list refuses it.\nClaim: one transaction: put HANDLE#<new> with attribute_not_exists(pk) OR userId = :me OR heldUntil < :now; update PROFILE with handle and handleChangedAt conditioned on attribute_not_exists(handleChangedAt) OR handleChangedAt <= :now minus 14 days; update the old HANDLE item with heldUntil and expiresAt; update the search words by set difference (follow/8). A change of case only (Bob to bob) is the same HANDLE# item: update its typed form, do not put and update it in one transaction, and do not count it against the 14 days unless the owner says otherwise. A race ends in 409 handle_taken (the condition), never 500. Setting the same handle again is 200 and changes nothing. Leave the rate-limit hook for follow/13.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Use case and adapter tests: another case of a taken handle is taken; each invalid rule has its own message; a reserved word gives reason reserved; a second change inside 14 days is 429 with Retry-After; an old handle is unavailable while held and free after; two concurrent claims of one handle end in one 200 and one 409. A case-only change updates the typed form in one write.",
         "priority": "high",
-        "dependencies": [2],
+        "dependencies": [
+          2
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -345,7 +418,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/profiles/, one use case per class in src/application/profiles/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/profiles.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/profiles.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on the existing UsersFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nExtend GetMe and UpdateMe (src/application/users/) and the user contract. Today PATCH requires displayName or locale and drops unknown fields, so the app's develop build gets 422 when it sends only bio or isPrivate: widen the at-least-one check to every accepted field. bio is at most 160 characters; null clears it. A display-name change updates the person's search words by set difference (follow/8) in the same transaction. Switching isPrivate to false accepts every pending request through follow/6's accept step (so each FOLLOWING# edge and FOLLOWER# item gets its lsi1sk, ADR 0002): move each FOLLOWREQ# item to FOLLOWER#, update the follower's FOLLOWING# state and both counts, in batches of transactions (each at most 100 items, naming each item once: the person's own PROFILE followerCount is added once per batch with the batch's total) and idempotent, so a retry finishes the job (follow/6 owns the follow repository; whichever task lands second wires it). avatarUrl stays null until follow/10. DELETE /v1/me is untouched here (follow/14).\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Use case and route tests: PATCH with only bio, only isPrivate, and both; bio over 160 is 422; null clears; GET shows the counts; a display-name change replaces the search words; going public accepts every pending request (more than 100 in the fake, to cover batching); the existing displayName and locale tests still pass.",
         "priority": "high",
-        "dependencies": [3],
+        "dependencies": [
+          3
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -356,7 +431,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/profiles/, one use case per class in src/application/profiles/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/profiles.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/profiles.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ProfilesFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nRead: GetItem HANDLE#<lower> (a held handle is 404), then GetItem PROFILE and the caller's FOLLOWING#<them> and their FOLLOWING#<caller> (one BatchGetItem). Returns id, handle, displayName, bio, avatarUrl, isPrivate, followerCount, followingCount, relationship (none, requested, following, self) and followsMe. 404 for an unknown handle and for a person with no handle. Exact, case-insensitive; no prefix (decision 1: chat's handle lookup is this call).\nVisibility is one pure domain rule over plain data (can the caller see this person's lists and trips; is the caller hidden from this person by a block), reused by follow/7, follow/8 and follow/9. Private profiles show the header fields and the counts to anyone signed in (decision 2); lists and shared trips are 403 profile_private for non-followers. The block check is a port that answers 'not blocked' until follow/11 wires chat/9's BLOCK# items.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Domain table test of the visibility rule; route tests: self, stranger, follower, requested, followsMe both ways, unknown handle 404, no-handle person 404, held handle 404, a private profile shows header fields and counts.",
         "priority": "high",
-        "dependencies": [3],
+        "dependencies": [
+          3
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -367,7 +444,9 @@
         "details": "Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) first. Layers (docs/architecture/layering.md): rules in src/domain/profiles/, one use case per class in src/application/profiles/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/profiles.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/profiles.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ProfilesFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nEach change is one transaction over the two edge items and the counts (follow/2 layout):\n- PUT /v1/me/following/{handle} → 200 {state: following|requested}: public → put FOLLOWING# (following) and FOLLOWER#, ADD followingCount and followerCount; private → put FOLLOWING# (requested) and FOLLOWREQ#, no counts. Conditions make repeats return the same state without double counting. 409 cannot_follow_self; 404 for unknown or hidden.\n- DELETE /v1/me/following/{handle}: deletes the edges (and cancels a request), subtracting counts only for an accepted follow.\n- DELETE /v1/me/followers/{handle} (remove a follower) and decline: tell no one.\n- GET /v1/me/requests: Query FOLLOWREQ#, paged ProfileSummary (id, handle, displayName, avatarUrl, isPrivate, relationship); profiles fetched with one BatchGetItem per page. Newest first through lsi1 (ADR 0002).\n- Accept: FOLLOWREQ# → FOLLOWER#, FOLLOWING# state following with lsi1sk set (a requested edge has none, follow/2), both counts, conditioned on the request existing.\nEvery call is idempotent so a retry after a lost answer is safe. Going public accepts all pending (follow/4).\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Use case and adapter tests: following a public profile gives following and moves both counts once; private gives requested and no counts; repeat calls give the same answer and counts; accept turns requested into following and moves the counts; decline and removal leave no edge item; unfollow after accept subtracts once; concurrent follow and unfollow leave counts that match the edges.",
         "priority": "high",
-        "dependencies": [5],
+        "dependencies": [
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -378,7 +457,9 @@
         "details": "Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) first. Layers (docs/architecture/layering.md): rules in src/domain/profiles/, one use case per class in src/application/profiles/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/profiles.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/profiles.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ProfilesFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nQuery lsi1 on USER#<them> with begins_with FOLLOWER# or FOLLOWING#, page with an opaque cursor over LastEvaluatedKey, then one BatchGetItem for the profiles and the caller's relationship to each (the caller's FOLLOWING# items for that page). Visible to the owner, followers and, for a public profile, anyone signed in; otherwise 403 profile_private (follow/5's rule). Hidden people (follow/11) are left out. Newest first: Query lsi1 with the matching lsi1sk prefix (requested edges are not in the index, follow/2), then BatchGetItem (ADR 0002, keys only). Pages are capped at 50, because each page reads two key sets (the profiles and the caller's FOLLOWING# edges), chunked into BatchGetItems of at most 100 keys; items deleted between the Query and the BatchGetItem are skipped; when the use case drops people after the BatchGetItem (hidden or blocked), it keeps querying until the page is full or the index ends.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Route tests: owner, follower and stranger on a private profile (the stranger gets 403); cursor paging returns every person once; the relationship per item is the caller's; requested edges are not listed.",
         "priority": "medium",
-        "dependencies": [6],
+        "dependencies": [
+          6
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -389,7 +470,9 @@
         "details": "Layers (docs/architecture/layering.md): rules in src/domain/profiles/, one use case per class in src/application/profiles/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/profiles.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/profiles.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on a ProfilesFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nWrites (follow/3 and follow/4 call this): when a handle or display name changes, compute the new word set (the handle and up to 4 display-name words, lower case, accents removed) and, in the same transaction, delete only the words that are gone and put only the words that are new; unchanged words are not touched, because DynamoDB refuses two operations on one item in a transaction; keep the list of current words on PROFILE so the old ones can be deleted.\nRead: q of at least 3 characters (422 query_too_short); normalise q; Query pk=SEARCH#<q[0..3]> with begins_with(sk, :q); dedupe by userId; drop the caller and hidden people (follow/11); BatchGetItem the profiles; private profiles return header fields only. Page with a cursor over LastEvaluatedKey. Words shorter than 3 characters are not written (q must have 3), so a 2-letter name such as 'Jo' is found only by its other words or the handle; say so in the OpenAPI description. No index and no search service (decision 6). Leave the rate-limit hook for follow/13. Cost: a few writes per profile change and one Query per search.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Adapter and use case tests: handle prefix, display-name word prefix, accented and upper-case input match; a fifth name word does not match; the caller is excluded; a person matching on two words appears once; q of 2 characters is 422; changing a display name removes the old words; paging is stable. Changing the handle leaves the display-name word items untouched, and the transaction never names one key twice.",
         "priority": "medium",
-        "dependencies": [5],
+        "dependencies": [
+          5
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -400,7 +483,9 @@
         "details": "Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) first. Layers (docs/architecture/layering.md): rules in src/domain/profiles/, one use case per class in src/application/profiles/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/profiles.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/profiles.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on TripsFunction and the ProfilesFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\n- PUT and DELETE /v1/trips/{id}/sharing (204, idempotent, 404 for a trip that is not mine): one transaction sets isShared on the trip item and puts or deletes USER#<me>/SHARED#<tripId>. isShared appears on GET /v1/trips/{id} and the trip summary; PUT /v1/trips/{id} and rename keep the flag and refresh the marker; deleting a trip deletes the marker in the same transaction (decision 7: gone from every profile at once, 404 afterwards).\n- GET /v1/profiles/{handle}/trips: Query SHARED# markers (paged TripSummary). Most recently updated first through lsi1 with lsi1sk = SHARED#<updatedAt>#<tripId>, refreshed by every trip write (ADR 0002, the same index as serverless/4.8). Index pages are capped at 100 (one BatchGetItem); items deleted between the Query and the BatchGetItem are skipped; when the use case drops people after the BatchGetItem (hidden or blocked), it keeps querying until the page is full or the index ends.\n- GET /v1/profiles/{handle}/trips/{tripId}: the trip document at schemaVersion 1 (decision 8) without revision or ETag, allowed by follow/5's rule; 403 profile_private or 404 for an unshared or deleted trip. Saving a copy uses POST /v1/trips; nothing links back.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Use case and route tests: sharing on and off; replace and rename keep the flag and refresh the marker; deleting a shared trip removes it from the profile and a follower then gets 404; a follower and a stranger on public and private profiles; an unshared trip is 404; the read-only document matches GET /v1/trips/{id} without revision.",
         "priority": "medium",
-        "dependencies": [6],
+        "dependencies": [
+          6
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -411,7 +496,9 @@
         "details": "Deferred until chat/8 (media tickets) exists; do not build a second upload path. Layers (docs/architecture/layering.md): rules in src/domain/profiles/, one use case per class in src/application/profiles/ with the ports it needs beside it, DynamoDB in src/adapters/dynamo/, routes in src/adapters/http/routes/profiles.ts, Zod shapes and OpenAPI operations in src/adapters/http/contract/profiles.ts, wiring only in src/handlers/container.ts. Time and ids come from the Clock and IdGenerator ports. Keys come from tableKeys in src/adapters/dynamo/client.ts (add builders there and extend its layout comment). Repositories follow DynamoDeviceRepository: a consistent read, then one TransactWriteCommand with conditions, retried up to 3 times on TransactionCanceledException; a condition that encodes a rule throws the same domain error the use case throws. Errors use the {error:{code,message}} envelope; only adapters/http/errors.ts knows status codes. Opaque cursors are encoded in adapters/dynamo/cursor.ts. New routes go on the existing UsersFunction in template.yaml, which is on the stop list: the PR waits for the owner's OK on that file (owner decision D6).\nPUT /v1/me/avatar {mediaId}: the media must be purpose avatar, ready, owned by the caller and unattached; one transaction sets avatarMediaId on PROFILE and attachedTo on MEDIA#<id>. The previous avatar's item and objects are deleted (the ObjectStore port). DELETE clears it the same way. avatarUrl on GET /v1/me, the public profile and chat's Person is a signed URL readable by anyone allowed to see the profile, made fresh on each read; the app sends 512 px and its own thumbnail (decision 3). Scanning follows chat/16.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Use case tests with a fake object store: set, replace (the old objects are deleted), clear; a message-purpose media id is refused; someone else's media is refused; avatarUrl appears on GET /v1/me and the public profile.",
         "priority": "low",
-        "dependencies": [4],
+        "dependencies": [
+          4
+        ],
         "status": "deferred",
         "subtasks": []
       },
@@ -422,7 +509,13 @@
         "details": "Deferred until chat/9 (blocking) and chat/10 (reports) exist; follow has no block call of its own. Wire follow/5's block port to chat/9's BLOCK# items (one BatchGetItem for both directions). In the block transaction, delete the follow edges both ways and any request, and fix both people's counts. Each side is a 404 to the other on profile, lists, search and shared trips, never revealing the block. POST /v1/chat/reports with target {type: 'person'} covers the handle, bio and avatar (decision 5): store those fields, and a copy of the avatar object, as evidence.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Tests: after a block, each side's profile, lists, search and shared trips hide the other; follows and requests are gone and the counts drop; unblocking does not restore follows; a person report stores the profile fields and the avatar copy as evidence.",
         "priority": "medium",
-        "dependencies": [5, 6, 7, 8, 9],
+        "dependencies": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
         "status": "deferred",
         "subtasks": []
       },
@@ -433,7 +526,9 @@
         "details": "Deferred: waits on the owner's choice of the domain and who serves it (decision 4, open; decided with the API's own domain). The app's follow/13 waits on this. When decided: check the hosting cost against the $10 cap first (a static file on S3 behind CloudFront is expected to be free at our traffic); any new bucket, distribution or DNS record is infrastructure on the stop list. If the API's domain serves it, add the association file and a small /@{handle} page (the legal-page pattern in src/legalPages.ts) that opens the app or shows 'Profile not available', never revealing private fields or a block. If another site serves it, this task is only the written answer and the file's contents.",
         "testStrategy": "Tests: the association file is served with the right content type; the page for a known handle shows only public fields; an unknown or held handle shows the not-available state.",
         "priority": "low",
-        "dependencies": [1],
+        "dependencies": [
+          1
+        ],
         "status": "deferred",
         "subtasks": []
       },
@@ -444,7 +539,11 @@
         "details": "Build on chat/12's RateLimiter port and its DynamoDB counters (owner decision D7 covers its write cost); if follow lands first, build the limiter here exactly as chat/12 describes so chat reuses it. Limits per caller for the handle check, search and follow writes, kept in the shared constants file with a reason each. Answer 429 rate_limited with Retry-After and the error envelope; add 429 to those routes' OpenAPI responses.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Route tests: the limit trips at the configured count and resets; Retry-After is present; other callers are unaffected.",
         "priority": "low",
-        "dependencies": [3, 6, 8],
+        "dependencies": [
+          3,
+          6,
+          8
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -455,7 +554,10 @@
         "details": "Layer: application/users (DeleteAccount), adapters/dynamo (the user repository's deletion and DynamoUserExportReader). Deleting a person: release the HANDLE# item (held 14 days or freed at once: owner clarification D9, not covered by decision 1; default to the 14-day hold), delete their SEARCH# items, their SHARED# markers (trips go with the account already), and their follow edges on both sides with the other people's counts corrected. The other sides live in other partitions, so this is many small transactions, idempotent and retried, run before the person's own partition is deleted; DELETE /v1/me stays idempotent and a retry finishes the job (docs/ios-account-answers.md). The export already reads the whole USER#<id> partition: add the handle, bio, visibility, follow edges and shared markers to its shape. Update the docs/legal data inventory and the privacy draft (handle, bio, avatar, visibility, follow relations, shared trips) and run npm run legal:check.\nTests: use cases with the fakes in test/helpers/fakePorts.ts (fixed clock, sequential ids, in-memory repositories); the DynamoDB adapter with test/helpers/fakeDynamo.ts, moving to DynamoDB Local once serverless/5 lands (run under scripts/resource-lock.sh run --owner <tag>/<id> --); routes through test/helpers/memoryHandlers.ts with API Gateway events. ",
         "testStrategy": "Adapter tests: after deletion no item references the person (a check over the follow, search, handle and shared prefixes); the other people's counts drop by one; the handle is held per D9; a second DELETE succeeds; a deletion interrupted halfway finishes on retry; the export of a person with follows contains them.",
         "priority": "medium",
-        "dependencies": [6, 9],
+        "dependencies": [
+          6,
+          9
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -466,7 +568,16 @@
         "details": "Layer: src/adapters/http/contract/ (operations.ts), openapi.yaml and bruno/ (generated), README, test/api. Run it once after follow/3 to follow/7 so the app can pin the core early (their ADR-0033 provisional adapter), and again when the rest lands. Bump the spec version (minor, additive); a change that breaks a client is on the stop list. Run npm run openapi and npm run collection, then the :check scripts. README: a profiles and follow section and any new script or env variable, same change. Extend test/api/contract.test.ts (run against dev only when the owner asks) with claim a handle, read a profile, follow and accept, list, search, share a trip. Update docs/backlog.md. Tell the app team the spec commit and every difference from their request (docs/ios-follow-answers.md).",
         "testStrategy": "npm run openapi:check and npm run collection:check pass; build, lint and format:check are green; the full suite runs once for the epic; the contract suite passes against dev when the owner asks.",
         "priority": "medium",
-        "dependencies": [3, 4, 5, 6, 7, 8, 9, 14],
+        "dependencies": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          14
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -477,7 +588,10 @@
         "details": "Not code only; the owner decides parts. Share the owner, the support contact and the runbook with chat/16 (follow decision 5) rather than writing a second process. (1) The reserved and offensive handle lists (in src/domain/profiles/) and who updates them. (2) Impersonation review and how a handle is taken back through the admin API (an operator call on AdminFunction that releases a HANDLE# item). (3) Reported profiles in the report runbook (chat/10's operator routes). (4) The privacy policy and terms name the handle, bio, avatar, visibility, follow relations and shared trips, kept to run the feature and removed with the account; lawyer review before npm run legal publishes. Add open items to docs/release/checklist.md. This task is a gate: profiles do not ship to real users until it is done.",
         "testStrategy": "Checklist review with the owner: each item has an owner and a written answer; a test report about a profile goes through the runbook once; the operator handle release is tested like the other admin routes.",
         "priority": "medium",
-        "dependencies": [1, 14],
+        "dependencies": [
+          1,
+          14
+        ],
         "status": "pending",
         "subtasks": []
       }
@@ -491,7 +605,7 @@
   "serverless": {
     "tasks": [
       {
-        "id": 1,
+        "id": "1",
         "title": "Account and tooling",
         "description": "Install SAM CLI, sops and age; finish the $10/month cap in the budgets.",
         "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 0 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. 0.1 install tools (ask first). 0.2 is done. 0.3: CLAUDE.md already says $10/month; still to do: make scripts/aws-guardrails.sh take the budget amount (dev $2, staging $2, prod $6, 80% actual and 100% forecast alerts, keep a $0.50 early warning), re-run it for all three projects, update README and docs/aws-account-setup.md.",
@@ -502,35 +616,41 @@
         "subtasks": []
       },
       {
-        "id": 2,
+        "id": "2",
         "title": "Clean baseline: tsc and vitest green",
         "description": "Delete the dead Hono/Supabase/Postgres code and its tests, drop their deps and scripts.",
         "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 1 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Keep a list of behaviours the deleted tests covered (ETag, cursor, body limit, 412/428, cascade delete) for Phase 3. Also remove the Supabase MCP entry if no longer used.",
         "testStrategy": "npx tsc --noEmit and npm run lint are clean; npx vitest run passes.",
         "priority": "high",
-        "dependencies": [1],
+        "dependencies": [
+          "1"
+        ],
         "status": "done",
         "subtasks": []
       },
       {
-        "id": 3,
+        "id": "3",
         "title": "template.yaml becomes the deployment source",
         "description": "SAM template with HTTP API, Cognito, provisioned DynamoDB, functions, log groups; samconfig.toml per env.",
         "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 2 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Move the unused Terraform skeleton to graveyard/terraform-skeleton, keep infra/aws/guardrails.yaml. Every function role carries the bootstrap FunctionBoundaryArn; Cognito pool tagged app=imontour; deploys use the bootstrap artifacts bucket and imontour-cfn-execution role.",
         "testStrategy": "sam validate --lint passes.",
         "priority": "high",
-        "dependencies": [2],
+        "dependencies": [
+          "2"
+        ],
         "status": "done",
         "subtasks": []
       },
       {
-        "id": 4,
+        "id": "4",
         "title": "Phase 3: Plain Lambda handlers and hexagonal layers",
         "description": "HTTP kit, auth from authorizer claims, routes per domain, OpenAPI from zod-to-openapi with an empty diff. Also restructure into domain / application (use cases + ports) / adapters / handlers, move rules into the domain, add an architecture test, and fix the two trip-list bugs (pagination skips one trip per page; list not newest-first across pages); also fix the admin export (scans without paging) and account deletion (ignores DynamoDB UnprocessedItems).",
         "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Test-first. Route contract test between template.yaml, operations.ts and handlers. Remove hono deps at the end.\n\nAdded 2026-12-11 after the Phase 1 architecture review: plan items 3.7-3.12 (layers, rules into domain and use cases, no HTTP/DynamoDB terms in the domain, one composition root, architecture test, trip-list bug fixes). Decide with the user whether devices are wired or DynamoDeviceRepository is deleted.\n\nAdded 2026-12-11 after the merge of develop (#31): plan items 3.13 (admin export reads by Query with paging, finds users by email without a full scan) and 3.14 (account deletion retries UnprocessedItems with backoff and fails if items remain).\n\nSplit 2026-12-11 into subtasks (autopilot). Work happens on epic/serverless, which is stacked on epic/native-social-sign-in because Phase 3 must carry the native sign-in code (src/handlers/authTriggers.ts, src/auth/*, DynamoUsedTokenStore, the Cognito deletion wiring). Devices: push stage 1 is merged and in use, so devices are wired into the new handlers, not deleted. Updated 2026-12-11: ADR 0002 settled the index question, so subtasks 8 and 9 are open again (pending); this task is back in progress until they land.",
         "testStrategy": "npx vitest run; npm run openapi:check shows no diff apart from the issuer. Architecture test passes; use-case unit tests need no AWS; list pagination returns every trip exactly once, newest first. A multi-page user is exported whole; account deletion with throttled batch writes still deletes everything or fails loudly.",
         "priority": "high",
-        "dependencies": [3],
+        "dependencies": [
+          "3"
+        ],
         "status": "in-progress",
         "subtasks": [
           {
@@ -540,7 +660,8 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "done",
             "dependencies": [],
-            "testStrategy": "Fake APIGatewayProxyEventV2 events: 400, 415, 413, 422 naming the field, 404 on unknown routeKey, domain errors map to today's codes, x-request-id echoed; authorizer claims path and the APP_ENV=local fallback."
+            "testStrategy": "Fake APIGatewayProxyEventV2 events: 400, 415, 413, 422 naming the field, 404 on unknown routeKey, domain errors map to today's codes, x-request-id echoed; authorizer claims path and the APP_ENV=local fallback.",
+            "parentId": "undefined"
           },
           {
             "id": 2,
@@ -549,7 +670,8 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "done",
             "dependencies": [],
-            "testStrategy": "Fake client returning UnprocessedItems: everything deleted in the end; a client that never succeeds makes remove throw."
+            "testStrategy": "Fake client returning UnprocessedItems: everything deleted in the end; a client that never succeeds makes remove throw.",
+            "parentId": "undefined"
           },
           {
             "id": 3,
@@ -558,7 +680,8 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "done",
             "dependencies": [],
-            "testStrategy": "Fake client: 5 trips, page size 2 gives 2+2+1 with every id once; a page truncated at 1 MB still returns a cursor."
+            "testStrategy": "Fake client: 5 trips, page size 2 gives 2+2+1 with every id once; a page truncated at 1 MB still returns a cursor.",
+            "parentId": "undefined"
           },
           {
             "id": 4,
@@ -567,7 +690,8 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "done",
             "dependencies": [],
-            "testStrategy": "Fake client with several pages: a user with more than one page of items is exported whole; two users with the same email are both found."
+            "testStrategy": "Fake client with several pages: a user with more than one page of items is exported whole; two users with the same email are both found.",
+            "parentId": "undefined"
           },
           {
             "id": 5,
@@ -575,8 +699,13 @@
             "description": "3.7 to 3.9: move use cases to application/<area>, ports next to them, implementations to adapters/; split src/auth into ports and adapters/auth; revision rule, summarize and document limits in the domain; RevisionRequired, expectedRevision, opaque cursor, Clock and IdGenerator ports. Behaviour unchanged; all tests stay green.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "done",
-            "dependencies": [2, 3, 4],
-            "testStrategy": "Behaviour unchanged: the existing suite stays green; use-case unit tests need no AWS."
+            "dependencies": [
+              2,
+              3,
+              4
+            ],
+            "testStrategy": "Behaviour unchanged: the existing suite stays green; use-case unit tests need no AWS.",
+            "parentId": "undefined"
           },
           {
             "id": 6,
@@ -584,8 +713,12 @@
             "description": "3.3 to 3.6 and 3.10: port routes per domain onto the HTTP kit, src/handlers/{trips,users,system,admin}.ts and container.ts matching template.yaml, users handler uses createIdentityProviderAdmin(config.userPoolId), devices wired; operations.ts with zod-to-openapi and an empty openapi.yaml diff apart from the issuer; route contract test against template.yaml; delete src/application/App.ts and api/*.ts.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "done",
-            "dependencies": [1, 5],
-            "testStrategy": "Handler tests per route with in-memory repositories; npm run openapi:check shows no diff apart from the issuer; the route contract test matches template.yaml."
+            "dependencies": [
+              1,
+              5
+            ],
+            "testStrategy": "Handler tests per route with in-memory repositories; npm run openapi:check shows no diff apart from the issuer; the route contract test matches template.yaml.",
+            "parentId": "undefined"
           },
           {
             "id": 7,
@@ -593,8 +726,11 @@
             "description": "3.11 and 3.15: a vitest test that fails on imports against the layer rule; remove hono and @hono/zod-openapi; grep -r hono src test scripts is empty; update docs/architecture/layering.md and CLAUDE.md.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
             "status": "done",
-            "dependencies": [6],
-            "testStrategy": "The architecture test fails on a wrong import; grep -r hono src test scripts is empty."
+            "dependencies": [
+              6
+            ],
+            "testStrategy": "The architecture test fails on a wrong import; grep -r hono src test scripts is empty.",
+            "parentId": "undefined"
           },
           {
             "id": 8,
@@ -603,67 +739,85 @@
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (3.12). Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) merged first. Every trip write (create, replace, rename) sets lsi1sk = TRIP#<updatedAt ISO>#<tripId> in the same write. ListTrips queries IndexName lsi1, pk = USER#<id>, begins_with(lsi1sk, 'TRIP#'), ScanIndexForward false; the index holds keys only, so fetch the page's trip summaries with one BatchGetItem (pages capped at 100 keys; retry UnprocessedKeys; skip trips deleted in between) and keep the page order. lsi1sk timestamps are fixed-width UTC ISO with milliseconds. The opaque cursor (adapters/dynamo/cursor.ts) encodes the index's LastEvaluatedKey. Nothing is deployed, so no backfill; if data exists by then, add a one-off backfill script and stop for the owner.",
             "status": "pending",
             "dependencies": [],
-            "testStrategy": "Updating an old trip puts it first on page 1; paging returns every trip exactly once, newest first, while trips are updated between pages; summaries match the page order; adapter test on DynamoDB Local."
+            "testStrategy": "Updating an old trip puts it first on page 1; paging returns every trip exactly once, newest first, while trips are updated between pages; summaries match the page order; adapter test on DynamoDB Local.",
+            "parentId": "undefined"
           },
           {
             "id": 9,
             "title": "Admin export finds users by email without a scan (EMAIL# lookup item)",
             "description": "3.13 second half: an EMAIL#<normalised email> lookup item per user, kept in step with the profile, so the export finds users by email with a Query instead of a Scan (ADR 0002: no GSI).",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (3.13). Item pk = EMAIL#<normalised email> (trimmed, lower case), sk = USER#<userId>; one per user with an email; several users may share an email, so the export Queries the EMAIL# partition and follows every page. Written in the same transaction as every PROFILE write that sets or changes the email (sign-in provisioning, any email update), deleting the old one; removed by account deletion with the rest. Add the builder to tableKeys and the layout comment. DynamoUserExportReader replaces its Scan with that Query. Nothing is deployed, so no backfill; if data exists by then, add a one-off backfill script and stop for the owner. Independent of serverless/8 (no index).",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
-            "testStrategy": "Two users with the same email are both found with one Query; changing a user's email moves the lookup item; deleting the account removes it; the export no longer issues a Scan (asserted on the fake client)."
+            "testStrategy": "Two users with the same email are both found with one Query; changing a user's email moves the lookup item; deleting the account removes it; the export no longer issues a Scan (asserted on the fake client).",
+            "updatedAt": "2026-12-11T23:47:00.073Z",
+            "parentId": "undefined"
           }
-        ]
+        ],
+        "updatedAt": "2026-12-11T23:47:00.073Z"
       },
       {
-        "id": 5,
+        "id": "5",
         "title": "Local development on DynamoDB Local",
         "description": "docker-compose with DynamoDB Local, table init, env.json, npm scripts for local, build, deploy and logs.",
         "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 4 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so.",
         "testStrategy": "Adapter tests run against DynamoDB Local; npm run local serves the API.",
         "priority": "medium",
-        "dependencies": [4],
+        "dependencies": [
+          "4"
+        ],
         "status": "done",
         "subtasks": []
       },
       {
-        "id": 6,
+        "id": "6",
         "title": "Deploy dev and verify",
         "description": "Secrets via SOPS + age pushed to SSM by script, deploy dev, run the contract suite against it, check costs by CLI.",
         "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 5 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Nothing set up in the console. Added 2026-12-11: depends on serverless/8, which adds the lsi1 index to template.yaml; the dev table must be created with it (ADR 0002).",
         "testStrategy": "test/api/contract.test.ts passes against the dev URL with a Cognito test user; 401 comes from API Gateway.",
         "priority": "high",
-        "dependencies": [5, 8],
+        "dependencies": [
+          "5",
+          "8"
+        ],
         "status": "pending",
         "subtasks": []
       },
       {
-        "id": 7,
+        "id": "7",
         "title": "CI and docs",
         "description": "GitHub Actions checks and per-branch deploys through OIDC; README, backlog and Task Master updated.",
         "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 6 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. dev = develop, staging = staging, prod = v* tags (the bootstrap roles already trust only these).",
         "testStrategy": "CI green on a pull request; README describes the new setup.",
         "priority": "medium",
-        "dependencies": [6],
+        "dependencies": [
+          "6"
+        ],
         "status": "pending",
         "subtasks": []
       },
       {
-        "id": 8,
+        "id": "8",
         "title": "Add the lsi1 local secondary index to the table (ADR 0002)",
         "description": "Add lsi1 on (pk, lsi1sk), projection KEYS_ONLY, to the Table in template.yaml, and teach DynamoDB Local and the test fake about it, before the first dev deploy.",
         "details": "ADR 0002 (docs/adr/0002-dynamodb-sort-orders.md). template.yaml is on the stop list: the PR waits for the owner's OK before merge. An LSI can only be created with the table, so this must land before serverless/6 creates the dev table (serverless/6 depends on it); if any table exists by then, stop and tell the owner (adding it later needs a new table name and a data copy). Branch from epic/serverless. Changes: (1) template.yaml Table: AttributeDefinitions gains lsi1sk (S); LocalSecondaryIndexes: [{IndexName: lsi1, KeySchema: pk HASH, lsi1sk RANGE, Projection: KEYS_ONLY}]; update both template.yaml comments that say the table has no secondary index (on the StageSettings mapping and on the Table). (2) scripts/lib/tableDefinition.ts: copy LocalSecondaryIndexes to the DynamoDB Local definition (types LocalTableDefinition and TemplateTable too). (3) test/helpers/fakeDynamo.ts: answer Query with IndexName 'lsi1' in lsi1sk order, honouring ScanIndexForward and returning keys only. (4) src/adapters/dynamo/client.ts: the layout comment names lsi1 and the lsi1sk formats in use (TRIP#<updatedAt>#<id> first, via serverless/4.8). No capacity change: the LSI uses the table's capacity (ADR 0003). The guardrail alarms already watch table throttling.",
         "testStrategy": "test/template.test.ts: the Table has exactly one LSI, lsi1, KEYS_ONLY, and no GSI. test/scripts/tableDefinition.test.ts: the local definition carries the LSI. A DynamoDB Local test (under scripts/resource-lock.sh) queries lsi1 newest first. fakeDynamo has a test for the index order. npm run build, lint and format:check.",
         "priority": "high",
-        "dependencies": [3],
-        "status": "pending"
+        "dependencies": [
+          "3"
+        ],
+        "status": "pending",
+        "subtasks": []
       }
     ],
     "metadata": {
-      "created": "2026-12-11T00:00:00.000Z",
-      "updated": "2026-12-11T00:00:00.000Z",
-      "description": "Serverless migration to AWS (SAM/CloudFormation, API Gateway HTTP API, DynamoDB, Cognito, $10/month cap). One task per phase of docs/superpowers/plans/2026-12-11-serverless-sam-migration.md. Terraform comes later."
+      "version": "1.0.0",
+      "lastModified": "2026-12-11T23:47:00.073Z",
+      "taskCount": 8,
+      "completedCount": 4,
+      "tags": [
+        "serverless"
+      ]
     }
   },
   "native-social-sign-in": {
@@ -686,7 +840,9 @@
         "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 2. src/handlers/authTriggers.ts. Done in 7165a57. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
         "testStrategy": "test/handlers/authTriggers.test.ts",
         "priority": "high",
-        "dependencies": [1],
+        "dependencies": [
+          1
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -708,7 +864,10 @@
         "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 4. template.yaml, bootstrap.yaml, samconfig.toml, README. Done in 7165a57. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
         "testStrategy": "test/template.test.ts; sam validate --lint",
         "priority": "high",
-        "dependencies": [2, 3],
+        "dependencies": [
+          2,
+          3
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -719,7 +878,9 @@
         "details": "Conditional put of USEDTOKEN#<sha256 of decoded signature bytes>, TTL 15 min, fail closed; trigger gets dynamodb:PutItem on the table only. Done in bc76553 and 1fb093b (security review fixes). Spec section \"Single use\". Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
         "testStrategy": "test/infrastructure/DynamoUsedTokenStore.test.ts; single-use tests in test/handlers/authTriggers.test.ts",
         "priority": "high",
-        "dependencies": [2],
+        "dependencies": [
+          2
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -730,7 +891,9 @@
         "details": "README \"Session\" section; backlog 31 and 33; docs/ios-account-answers.md item 6. Done in aa61208. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
         "testStrategy": "npm run format:check; doc tests",
         "priority": "high",
-        "dependencies": [4],
+        "dependencies": [
+          4
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -741,7 +904,9 @@
         "details": "Serverless migration plan step 3.10 (docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). USER_POOL_ID env and IAM are already in template.yaml. New feature branch from epic/native-social-sign-in.",
         "testStrategy": "Users handler test: deleting the account deletes the Cognito user; UserNotFound ignored.",
         "priority": "high",
-        "dependencies": [3],
+        "dependencies": [
+          3
+        ],
         "status": "done",
         "subtasks": []
       },
@@ -752,7 +917,9 @@
         "details": "Manual console steps (owner). Recorded in the Terraform plan \"What can't be code\" table. Audiences are bundle ids / client ids, not secrets.",
         "testStrategy": "samconfig.toml has non-empty audiences for dev.",
         "priority": "high",
-        "dependencies": [4],
+        "dependencies": [
+          4
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -763,7 +930,11 @@
         "details": "Serverless migration plan 5.3 smoke test (simulator/device sign-in). Check: second sign-in lands in the same account; reused token refused; table TTL on expiresAt enabled; cost stays inside the free tier. Also waits on serverless/4 (Phase 3): template.yaml deploys src/handlers/users.ts and the other handlers, which do not exist yet, so sam build fails until then. That handler must build its IdentityProviderAdmin with createIdentityProviderAdmin(config.userPoolId) (added in task 7, wired in api/users.ts).",
         "testStrategy": "Device sign-in with both providers works; GET /v1/me returns the same user on second sign-in.",
         "priority": "high",
-        "dependencies": [5, 7, 8],
+        "dependencies": [
+          5,
+          7,
+          8
+        ],
         "status": "pending",
         "subtasks": []
       },
@@ -774,7 +945,9 @@
         "details": "Backlog 31. Also check what API Gateway's JWT authorizer answers when Cognito keys are unreachable (Phase 5).",
         "testStrategy": "iOS team confirms in writing; backlog 31 closed.",
         "priority": "medium",
-        "dependencies": [6],
+        "dependencies": [
+          6
+        ],
         "status": "pending",
         "subtasks": []
       }
