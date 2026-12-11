@@ -121,7 +121,8 @@ describe('DynamoUserRepository.remove', () => {
 
     expect(db.all()).toEqual([])
     expect(batches().length).toBeGreaterThan(1)
-    expect(sleeps.length).toBe(batches().length - 1)
+    // Two groups (install owners, then the rest), each with one first attempt that does not sleep.
+    expect(sleeps.length).toBe(batches().length - 2)
     // Exponential: each wait's ceiling doubles, and jitter keeps it within [0, ceiling].
     sleeps.forEach((ms, i) => {
       expect(ms).toBeGreaterThanOrEqual(0)
@@ -169,7 +170,7 @@ describe('DynamoUserRepository.remove', () => {
     it('uses several batches for a big account', async () => {
       const userId = await seedUser('big-0', DEVICES)
       await users.remove(userId)
-      expect(batches()).toEqual([25, 5, 25])
+      expect(batches()).toEqual([25, 5, 25, 5])
       expect(db.all()).toEqual([])
     })
 
