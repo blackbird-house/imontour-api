@@ -1,7 +1,8 @@
 /**
  * SSM Parameter Store adapter for SecretSource: SecureString parameters read by exact name with GetParameters,
- * decrypted with the AWS-managed `aws/ssm` key. The functions' policies grant GetParameters on their own names
- * only (template.yaml), not GetParametersByPath, so names are always listed.
+ * decrypted with the AWS-managed `aws/ssm` key. The functions' policies are SAM's SSMParameterReadPolicy, which
+ * would also allow GetParametersByPath, but names are listed and read exactly so a function only ever asks for
+ * its own parameters.
  * The SDK client is loaded on first use, so functions that read no secrets never load it.
  */
 

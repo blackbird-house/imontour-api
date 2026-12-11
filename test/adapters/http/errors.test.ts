@@ -94,7 +94,7 @@ describe('toErrorResponse', () => {
     expect(parseBody(res)).toEqual({ error: { code, message } })
   })
 
-  it('spreads HttpError extras next to the error, as the Hono handler does', () => {
+  it('spreads HttpError extras next to the error, as the Phase 1 handler did', () => {
     const res = toErrorResponse(new HttpError(409, 'conflict', 'taken', { currentRevision: 2 }), 'req-1')
     expect(parseBody(res)).toEqual({ currentRevision: 2, error: { code: 'conflict', message: 'taken' } })
   })

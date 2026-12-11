@@ -25,8 +25,11 @@ Top-level files in `src/` (`env.ts`, `openapi.ts`, `collection.ts`, `bruno.ts`, 
 - Only the composition root constructs concrete adapters. Tests build them directly or through `test/helpers/`.
 - AWS SDK types stay in `adapters/dynamo`, `adapters/auth` and `adapters/ssm` (and the composition root, which hands clients in). Adapters that only some functions use load their SDK on first use (`await import(...)`), so the other functions do not pay for it at cold start.
 
-## Known gaps (serverless/4.7 and later)
+## The architecture test
+
+`test/architecture.test.ts` reads every import in `src/` (static, `export ... from` and dynamic `import()`) and fails, naming the file and the import, when the rules above are broken: `domain` imports outside `domain`; `application` imports `adapters`, `handlers` or a framework (`@aws-sdk/*`, `jose`, `zod`, `hono`, `@asteasolutions/*`); `adapters` import `handlers`; the HTTP contract imports more than `domain`, `zod` and `@asteasolutions/*`; the AWS SDK is imported outside `adapters/dynamo`, `adapters/auth`, `adapters/ssm` and `handlers`. The checker (`test/helpers/importRules.ts`) is itself tested on synthetic import lists. It runs with `npm test`.
+
+## Known gaps
 
 - The device routes still call `DeviceRepository` and `PushSender` directly (no device use cases yet). Devices stay wired (push stage 1 is in use); moving them behind use cases is open.
 - The health and config routes call their ports directly; they have no rules to put in a use case.
-- There is no check yet. The architecture test (plan item 3.11, serverless/4.7) will enforce the import rules above.

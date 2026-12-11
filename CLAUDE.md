@@ -86,6 +86,7 @@ The layers and their import rules are in [`docs/architecture/layering.md`](docs/
 - Use cases get time and ids from the `Clock` and `IdGenerator` ports (plan 3.9).
 - The HTTP contract (Zod shapes and the OpenAPI operations that generate `openapi.yaml`) lives in `src/adapters/http/contract/`.
 - Only the composition root builds concrete adapters: `src/handlers/container.ts`, used by the Lambda entry points in `src/handlers/`.
+- `test/architecture.test.ts` checks these import rules over `src/` (described in layering.md); it runs with `npm test`.
 
 ## Testing
 

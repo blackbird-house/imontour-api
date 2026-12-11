@@ -22,6 +22,7 @@ import { DynamoTripRepository } from '../adapters/dynamo/DynamoTripRepository.js
 import { DynamoUserExportReader } from '../adapters/dynamo/DynamoUserExportReader.js'
 import { DynamoUserRepository } from '../adapters/dynamo/DynamoUserRepository.js'
 import { createAuthenticator, type Authenticator } from '../adapters/http/auth.js'
+import { internalErrorResponse } from '../adapters/http/errors.js'
 import { defineRoutes, type HttpHandler, type RouteTable } from '../adapters/http/handler.js'
 import { adminRoutes } from '../adapters/http/routes/admin.js'
 import { configRoutes } from '../adapters/http/routes/config.js'
@@ -187,21 +188,46 @@ export function lambdaHandler(build: () => Promise<RouteTable>): HttpHandler {
   return coldStart(async () => defineRoutes(await build()))
 }
 
+/** After a failed build, the next one waits this long: a permanent failure (a bad SSM value, AccessDenied) must not call SSM on every request. */
+export const COLD_START_RETRY_MS = 30_000
+
 /**
  * A Lambda handler that builds its dependencies once, at cold start (the build starts when the module loads), and
- * serves every request with them. A failed build is logged and answers that request with an error; the next
- * request builds again, so a passing SSM or network failure does not leave the instance broken.
+ * serves every request with them. A failed build is logged and answers with the kit's JSON 500 (not API Gateway's
+ * generic one). Requests in the next `retryMs` get that 500 without building again; after that the next request
+ * builds again, so a passing SSM or network failure does not leave the instance broken.
  */
-export function coldStart(build: () => Promise<HttpHandler>): HttpHandler {
+export function coldStart(
+  build: () => Promise<HttpHandler>,
+  options: { now?: () => number; retryMs?: number } = {},
+): HttpHandler {
+  const now = options.now ?? Date.now
+  const retryMs = options.retryMs ?? COLD_START_RETRY_MS
   let ready: Promise<HttpHandler> | undefined
+  let failedAt: number | undefined
   const start = (): Promise<HttpHandler> => {
     const attempt = build()
     attempt.catch((err: unknown) => {
       console.error('cold start failed:', err)
-      if (ready === attempt) ready = undefined
+      if (ready === attempt) {
+        ready = undefined
+        failedAt = now()
+      }
     })
     return attempt
   }
   ready = start()
-  return async (event) => (await (ready ??= start()))(event)
+  return async (event) => {
+    if (!ready) {
+      if (failedAt !== undefined && now() - failedAt < retryMs) return internalErrorResponse()
+      ready = start()
+    }
+    let handler: HttpHandler
+    try {
+      handler = await ready
+    } catch {
+      return internalErrorResponse()
+    }
+    return handler(event)
+  }
 }

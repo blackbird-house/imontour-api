@@ -1,5 +1,5 @@
 /**
- * Zod with `.openapi()` metadata (@asteasolutions/zod-to-openapi, the library @hono/zod-openapi used underneath).
+ * Zod with `.openapi()` metadata (@asteasolutions/zod-to-openapi, the library the Phase 1 app used underneath).
  * Every contract schema imports `z` from here, so the extension is in place before any schema is built.
  */
 

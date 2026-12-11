@@ -248,13 +248,39 @@ describe('coldStart', () => {
     expect(build).toHaveBeenCalledOnce()
   })
 
-  it('logs a failed build, fails that request, and builds again on the next one', async () => {
+  it('logs a failed build and answers with the JSON 500 body, not a thrown error', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const build = vi.fn<() => Promise<HttpHandler>>().mockRejectedValueOnce(new Error('ssm down')).mockResolvedValue(ok)
-    const handler = coldStart(build)
-    await expect(handler(eventFor('GET', '/v1/health'))).rejects.toThrow('ssm down')
+    const handler = coldStart(async () => Promise.reject(new Error('ssm down')))
+    const res = await handler(eventFor('GET', '/v1/health'))
+    expect(res.statusCode).toBe(500)
+    expect(JSON.parse(res.body ?? '')).toEqual({ error: { code: 'internal', message: 'Internal server error' } })
     expect(error).toHaveBeenCalledWith('cold start failed:', expect.any(Error))
-    await expect(handler(eventFor('GET', '/v1/health'))).resolves.toMatchObject({ statusCode: 200 })
+  })
+
+  it('does not build again within the retry window, then builds again and recovers', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let t = 1_000
+    const build = vi.fn<() => Promise<HttpHandler>>().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(ok)
+    const handler = coldStart(build, { now: () => t, retryMs: 30_000 })
+    expect((await handler(eventFor('GET', '/v1/health'))).statusCode).toBe(500)
+    t += 29_999
+    expect((await handler(eventFor('GET', '/v1/health'))).statusCode).toBe(500)
+    expect(build).toHaveBeenCalledTimes(1)
+    t += 1
+    expect((await handler(eventFor('GET', '/v1/health'))).statusCode).toBe(200)
+    expect(build).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps failing at the same pace while the build keeps failing', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let t = 0
+    const build = vi.fn<() => Promise<HttpHandler>>().mockRejectedValue(new Error('denied'))
+    const handler = coldStart(build, { now: () => t, retryMs: 30_000 })
+    await handler(eventFor('GET', '/v1/health'))
+    t += 30_000
+    expect((await handler(eventFor('GET', '/v1/health'))).statusCode).toBe(500)
+    t += 10_000
+    await handler(eventFor('GET', '/v1/health'))
     expect(build).toHaveBeenCalledTimes(2)
   })
 })

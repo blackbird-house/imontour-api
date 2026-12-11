@@ -20,7 +20,7 @@ const cfnTags: Tags = ['Ref', 'Sub', 'GetAtt', 'If', 'FindInMap', 'Equals', 'Not
     })),
 ) as Tags
 
-type Event = { Type: string; Properties: { Method: string; Path: string } }
+type Event = { Type: string; Properties: { Method: string; Path: string; Auth?: { Authorizer?: string } } }
 type Resource = { Type: string; Properties: { Handler?: string; Events?: Record<string, Event> } }
 const template = parse(readFileSync('template.yaml', 'utf8'), { customTags: cfnTags }) as {
   Resources: Record<string, Resource>
@@ -74,6 +74,15 @@ describe('route contract', () => {
     expect(new Set(inTemplate).size).toBe(inTemplate.length)
     expect(new Set(inContract).size).toBe(inContract.length)
     expect(sorted(inContract)).toEqual(sorted(inTemplate))
+  })
+
+  it('exactly these routes are public (Authorizer: NONE), so no route goes public by accident', () => {
+    const isPublic = (e: Event) => e.Type === 'HttpApi' && e.Properties.Auth?.Authorizer === 'NONE'
+    const publicRoutes = Object.values(template.Resources)
+      .filter((r) => r.Type === 'AWS::Serverless::Function')
+      .flatMap((r) => Object.values(r.Properties.Events ?? {}).filter(isPublic))
+      .map((e) => `${e.Properties.Method.toUpperCase()} ${e.Properties.Path}`)
+    expect(sorted(publicRoutes)).toEqual(['GET /v1/config', 'GET /v1/health', 'POST /v1/admin/export'])
   })
 
   it('points each function at an entry point that exists', () => {

@@ -1,5 +1,5 @@
 /**
- * Request body, header, query and path parameter parsing, with the Hono app's error behaviour:
+ * Request body, header, query and path parameter parsing, with the Phase 1 app's error behaviour:
  * body over 1 MB → 413, not JSON → 415, malformed JSON → 400, invalid body → ZodError (422),
  * invalid query → 400 naming the parameter, invalid path parameter → 404.
  */
@@ -12,7 +12,7 @@ import { header, type HttpEvent } from './event.js'
 /** Largest request body accepted, in bytes (1 MiB). */
 export const MAX_BODY_BYTES = 1024 * 1024
 
-// Same media types the Hono JSON validator accepts: application/json, application/*+json, with parameters.
+// Same media types the Phase 1 JSON validator accepts: application/json, application/*+json, with parameters.
 const JSON_CONTENT_TYPE = /^application\/([a-z-.]+\+)?json(;\s*[a-zA-Z0-9-]+=([^;]+))*$/
 
 /** The raw body as bytes, decoding base64 when API Gateway encoded it. */
@@ -38,7 +38,7 @@ export function assertBodySize(event: HttpEvent, maxBytes = MAX_BODY_BYTES): voi
 export function readJson(event: HttpEvent): unknown {
   assertBodySize(event)
   const contentType = header(event, 'content-type')
-  // As in the Hono app: no Content-Type and no body validates as `{}` (POST creates an empty trip).
+  // As in the Phase 1 app: no Content-Type and no body validates as `{}` (POST creates an empty trip).
   if (!contentType && bodySize(event) === 0) return {}
   if (!contentType || !JSON_CONTENT_TYPE.test(contentType.trim())) throw unsupportedMediaType()
   try {
@@ -64,7 +64,7 @@ export function parseQuery<S extends z.ZodType>(event: HttpEvent, schema: S): z.
 
 /**
  * The request headers named by `schema`'s keys (read case-insensitively), validated by it. A failure is 400
- * naming the header, as the Hono validation hook answered.
+ * naming the header, as the Phase 1 validation hook answered.
  */
 export function parseHeaders<S extends z.ZodObject>(event: HttpEvent, schema: S): z.output<S> {
   const given = Object.keys(schema.shape).flatMap((name) => {

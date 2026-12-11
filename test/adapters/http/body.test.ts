@@ -41,7 +41,7 @@ describe('readJson', () => {
     expect(err).toMatchObject({ status: 400, code: 'bad_request', message: 'Malformed JSON in request body' })
   })
 
-  it('reads no Content-Type and no body as {}, as the Hono app does', () => {
+  it('reads no Content-Type and no body as {}, as the Phase 1 app did', () => {
     expect(readJson(fakeEvent())).toEqual({})
     expect(readJson(fakeEvent({ body: '' }))).toEqual({})
   })
@@ -100,7 +100,7 @@ describe('readJson', () => {
     expect(() => readJson(jsonEvent('POST /v1/x', padded))).not.toThrow()
   })
 
-  it('is 1 MiB, the limit the Hono app used', () => {
+  it('is 1 MiB, the limit the Phase 1 app used', () => {
     expect(MAX_BODY_BYTES).toBe(1024 * 1024)
   })
 })
@@ -126,7 +126,7 @@ describe('parseQuery', () => {
     expect(parseQuery(fakeEvent(), schema)).toEqual({})
   })
 
-  it('answers an invalid query with 400 naming the parameter, like the Hono validation hook', () => {
+  it('answers an invalid query with 400 naming the parameter, like the Phase 1 validation hook', () => {
     const err = caught(() => parseQuery(fakeEvent({ queryStringParameters: { limit: 'abc' } }), schema))
     expect(err).toMatchObject({
       status: 400,
@@ -144,7 +144,7 @@ describe('parseParams', () => {
     expect(parseParams(fakeEvent({ pathParameters: { id } }), schema)).toEqual({ id })
   })
 
-  it('answers an invalid path parameter with NotFoundError (404), like the Hono validation hook', () => {
+  it('answers an invalid path parameter with NotFoundError (404), like the Phase 1 validation hook', () => {
     expect(caught(() => parseParams(fakeEvent({ pathParameters: { id: 'nope' } }), schema))).toBeInstanceOf(
       NotFoundError,
     )
