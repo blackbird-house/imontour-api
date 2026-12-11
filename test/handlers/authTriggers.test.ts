@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ProviderTokenVerifier } from '../../src/auth/ProviderTokenVerifier.js'
 import { createHandler, type CognitoTriggerEvent } from '../../src/handlers/authTriggers.js'
 import type { UsedTokenStore } from '../../src/auth/UsedTokenStore.js'
+import { DynamoUsedTokenStore } from '../../src/infrastructure/dynamo/DynamoUsedTokenStore.js'
+import { FakeDynamo } from '../helpers/fakeDynamo.js'
 
 const APPLE_AUD = 'com.example.imontour'
 const GOOGLE_AUD = '123-abc.apps.googleusercontent.com'
@@ -236,6 +238,13 @@ describe('single-use tokens', () => {
     const used = new MemoryUsedTokens()
     await makeHandler(undefined, used)(verifyEvent(await appleToken({}, 'someone.else')))
     expect(used.seen.size).toBe(0)
+  })
+
+  it('refuses a re-encoded copy of a used token end to end (real verifier and DynamoDB store)', async () => {
+    const h = makeHandler(undefined, new DynamoUsedTokenStore(new FakeDynamo().client, 'imontour-test'))
+    const token = await appleToken()
+    expect((await h(verifyEvent(token))).response.answerCorrect).toBe(true)
+    expect((await h(verifyEvent(`${token}==`))).response.answerCorrect).toBe(false)
   })
 
   it('fails closed with the generic error when the store is unavailable', async () => {

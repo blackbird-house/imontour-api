@@ -8,6 +8,19 @@ import { tableKeys, type DynamoDb } from './client.js'
 /** Longer than any token is accepted (10 minutes from `iat` plus 60 s clock tolerance). */
 const KEEP_SECONDS = 15 * 60
 
+/**
+ * SHA-256 of the token's decoded signature bytes. Not of the token text: base64url decoders
+ * (jose included) accept several spellings of the same signature (unused trailing bits, `=`
+ * padding), and each spelling would otherwise get its own record and replay once more. The
+ * signature covers the exact header and payload text, so equal signature bytes mean the same
+ * token. Only this hash is stored; the token never lands in the table.
+ */
+export function signatureFingerprint(token: string): string {
+  const parts = token.split('.')
+  if (parts.length !== 3 || parts[2] === '') throw new Error('not a JWS')
+  return createHash('sha256').update(Buffer.from(parts[2]!, 'base64url')).digest('hex')
+}
+
 export class DynamoUsedTokenStore implements UsedTokenStore {
   constructor(
     private readonly db: DynamoDb,
@@ -16,8 +29,7 @@ export class DynamoUsedTokenStore implements UsedTokenStore {
   ) {}
 
   async claim(token: string): Promise<boolean> {
-    // Only the hash is stored: the token itself never lands in the table.
-    const hash = createHash('sha256').update(token).digest('hex')
+    const hash = signatureFingerprint(token)
     try {
       await this.db.send(
         new PutCommand({
