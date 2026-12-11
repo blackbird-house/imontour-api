@@ -55,8 +55,17 @@ cmd_check() {
     echo "running"
 }
 
+# Tags and ids are ledger keys: only safe characters, so a tab or newline can never corrupt the ledger.
+check_names() {
+    local n
+    for n in "$@"; do
+        [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "autopilot: bad tag or id '$n' (use letters, digits, '.', '_' and '-')" >&2; exit 2; }
+    done
+}
+
 cmd_record() {
     local tag="${1:-}" id="${2:-}"; shift 2 2>/dev/null || usage
+    check_names "$tag" "$id"
     [[ -n "$tag" && -n "$id" ]] || usage
     local phase="" branch="" pr="" owner="${CLAIM_OWNER:-${USER:-unknown}}"
     while (($#)); do
@@ -91,6 +100,7 @@ cmd_record() {
 cmd_done() {
     local tag="${1:-}" id="${2:-}"
     [[ -n "$tag" && -n "$id" ]] || usage
+    check_names "$tag" "$id"
     local dir ledger; dir="$(state_dir)" || exit 2; ledger="$dir/ledger.tsv"
     [[ -f "$ledger" ]] || { echo "nothing recorded"; return 0; }
     local tmp; tmp="$(mktemp)"
