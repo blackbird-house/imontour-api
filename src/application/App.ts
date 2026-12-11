@@ -7,6 +7,7 @@ import { OpenAPIHono } from '@hono/zod-openapi'
 import { bodyLimit } from 'hono/body-limit'
 import { logger } from 'hono/logger'
 import { requestId } from 'hono/request-id'
+import { MAX_BODY_BYTES } from '../adapters/http/body.js'
 import type { AppleRevoker } from '../auth/AppleRevoker.js'
 import type { IdentityProviderAdmin } from '../auth/IdentityProviderAdmin.js'
 import type { IdentityVerifier } from '../auth/IdentityVerifier.js'
@@ -27,7 +28,7 @@ import { healthRoute } from './routes/health.js'
 import { registerMeRoutes } from './routes/me.js'
 import { registerTripRoutes } from './routes/trips.js'
 
-export const MAX_BODY_BYTES = 1024 * 1024
+export { MAX_BODY_BYTES }
 
 export type AppDeps = {
   tripService: TripService
