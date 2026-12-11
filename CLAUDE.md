@@ -44,10 +44,10 @@ The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and fol
 
 ## Current stage
 
-- `serverless`: phases 0–2 merged (Postgres and Vercel removed, `template.yaml` as the deployment source). Phase 3: the routes run on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono is gone, and an architecture test enforces the layers (serverless/4.1–4.7, on `epic/serverless`). Left in Phase 3: newest-first trips and the email-lookup index, both deferred (they need a GSI, the owner decides). DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
-- `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9, also waits on `serverless/4`, the Lambda handlers), and session handling with the app team (10).
+- `serverless`: phases 0–3 merged into `develop` (#47): Postgres and Vercel removed, `template.yaml` as the deployment source, the routes on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono gone, and an architecture test enforcing the layers. `serverless/4` is done; its subtasks 8 (newest-first trips) and 9 (the email-lookup index) stay deferred until the owner decides on an index. DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
+- `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9), and session handling with the app team (10).
 - `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 (the reminder scheduler, retention, announcements) are specified.
-- `chat`, `follow`: open questions answered to the app team (`docs/chat/decisions.md`, `docs/follow/decisions.md`). Their tasks still describe Postgres and need rewriting for DynamoDB before they start.
+- `chat`, `follow`: open questions answered (`docs/chat/decisions.md`, `docs/follow/decisions.md`); `chat/1` and `follow/1` stay in progress until the reply is confirmed with the app team and the questions left open (chat 2: scanning and the illegal-content process; follow 4: the invite-link domain) are settled. The other tasks are rewritten for DynamoDB (single table, no index by default, S3 for media, AppSync Events for live events); the index, capacity, bucket and AppSync choices they need are owner decisions.
 
 ## Documentation discovery
 
