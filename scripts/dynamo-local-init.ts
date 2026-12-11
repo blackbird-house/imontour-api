@@ -8,13 +8,14 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { createLocalClient, ensureTable, isReachable, localEndpoint } from './lib/localDynamo.js'
+import { assertLocalEndpoint, createLocalClient, ensureTable, isReachable, localEndpoint } from './lib/localDynamo.js'
 import { tableDefinitionFromTemplate } from './lib/tableDefinition.js'
 
 const endpoint = localEndpoint()
-const host = new URL(endpoint).hostname
-if (!['localhost', '127.0.0.1', '::1', '[::1]', 'host.docker.internal', 'dynamodb-local'].includes(host)) {
-  console.error(`Refusing to create a table at ${endpoint}: this script is for DynamoDB Local only.`)
+try {
+  assertLocalEndpoint(endpoint)
+} catch (error) {
+  console.error((error as Error).message)
   process.exit(1)
 }
 

@@ -9,6 +9,7 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { assertLocalEndpoint } from './lib/localDynamo.js'
 import { createLocalServer, type LambdaHandler } from './lib/localServer.js'
 import { routesFromTemplate } from './lib/localRoutes.js'
 
@@ -21,6 +22,13 @@ if (!endpoint) {
   console.error(
     'AWS_ENDPOINT_URL_DYNAMODB is not set: without it the handlers would call real AWS. See env/local.env.example.',
   )
+  process.exit(1)
+}
+
+try {
+  assertLocalEndpoint(endpoint)
+} catch (error) {
+  console.error((error as Error).message)
   process.exit(1)
 }
 

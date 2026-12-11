@@ -9,11 +9,18 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { DeleteTableCommand } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
-import { createLocalClient, ensureTable, isReachable, localEndpoint } from '../../scripts/lib/localDynamo.js'
+import {
+  assertLocalEndpoint,
+  createLocalClient,
+  ensureTable,
+  isReachable,
+  localEndpoint,
+} from '../../scripts/lib/localDynamo.js'
 import { tableDefinitionFromTemplate } from '../../scripts/lib/tableDefinition.js'
 import type { DynamoDb } from '../../src/adapters/dynamo/client.js'
 
 const endpoint = localEndpoint()
+assertLocalEndpoint(endpoint)
 const raw = createLocalClient(endpoint)
 
 /** Top-level `await`: true when DynamoDB Local answers. Use as `describe.skipIf(!dynamoLocalAvailable)`. */

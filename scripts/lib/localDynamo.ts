@@ -51,3 +51,11 @@ export async function ensureTable(client: DynamoDBClient, def: LocalTableDefinit
   }
   return true
 }
+
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]', 'host.docker.internal', 'dynamodb-local']
+
+/** Throws unless the endpoint is a local address: nothing here may create or drop tables on real AWS. */
+export function assertLocalEndpoint(endpoint: string): void {
+  const host = new URL(endpoint).hostname
+  if (!LOCAL_HOSTS.includes(host)) throw new Error(`Refusing ${endpoint}: this is for DynamoDB Local only.`)
+}
