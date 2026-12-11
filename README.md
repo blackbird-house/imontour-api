@@ -180,16 +180,16 @@ Bearer token -> verifier -> { issuer, subject, email? }
              -> routes (trips, /v1/me)
 ```
 
-- **Provisioning is automatic.** The first authenticated request for an unknown `(issuer, subject)` creates the user (and copies the token's `email`, if any). It is safe under concurrent first requests: one user is created, the others pick it up (a DynamoDB transaction that creates the identity only if it does not exist yet).
+- **Provisioning is automatic.** The first authenticated request for an unknown `(issuer, subject)` creates the user (and copies the token's `email`, if any). It is safe under concurrent first requests: one user is created, the others pick it up. Each identity has an owner item (`IDENTITY#<issuer>#<subject>` / `OWNER`, holding the user id); the first request writes it together with the user's profile and identity items in one DynamoDB transaction, on the condition that it does not exist yet. A request that loses the race has its whole transaction cancelled (none of its items is written) and returns the winner's user id. Lookups are one strongly consistent `GetItem` on that key, so a user just created is found at once.
 - Only `iss`, `sub` and optionally `email` are read from the token, never provider-specific claims, so every sign-in method on the user pool (Apple, Google, email) needs no code. The subject is opaque (1-255 characters).
 - Accounts are **never linked by email** (an unverified email would allow account takeover). Linking a second identity to a user is a future, explicit action.
-- Storage: one DynamoDB table holds users, identities (keyed by `(issuer, subject)`), trips and devices; see `src/infrastructure/dynamo/`.
+- Storage: one DynamoDB table holds users, identities (in the user's partition, plus the owner item above keyed by `(issuer, subject)`), trips and devices; see `src/infrastructure/dynamo/`. No code reads the `GSI1` index any more.
 
 ### Profile endpoints
 
 - `GET /v1/me`: the profile (`id`, `displayName`, `email`, `locale`, `createdAt`, `updatedAt`).
 - `PATCH /v1/me`: change `displayName` (max 100 characters) and/or `locale` (a BCP 47 tag such as `en-GB`). Absent fields are unchanged, `null` clears, at least one field is required (422 otherwise). `id` and `email` cannot be changed.
-- `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips, identities and devices go with it (204). Required by Apple for apps with Sign in with Apple. Afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (a no-op today; a Cognito adapter that deletes the user-pool user comes with Cognito in Phase 2-3). Provider cleanup is best effort: a failure is logged and the request still answers 204.
+- `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips, identities and devices go with it, and so do the identity owner items, so signing in again creates a new user (204). Required by Apple for apps with Sign in with Apple. Afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (a no-op today; a Cognito adapter that deletes the user-pool user comes with Cognito in Phase 2-3). Provider cleanup is best effort: a failure is logged and the request still answers 204.
 
 A token that is still valid after deletion (it lives until `exp`) provisions a fresh, empty account on the next request, so `GET` and `PATCH /v1/me` do not answer 404 for it; 404 only appears in a race with a concurrent delete. Repeating `DELETE /v1/me` with such a token is 204 again (idempotent, never 404). Clients should drop the session after a successful delete.
 

@@ -1,10 +1,15 @@
 /**
  * DynamoDB adapter for IdentityRepository.
- * Implements find-or-create with a DynamoDB transaction for race safety.
+ *
+ * Each identity has an owner item, pk=IDENTITY#<issuer>#<subject> sk=OWNER, naming its userId.
+ * The first sign-in writes it in one transaction with the user's profile and identity items, on
+ * the condition that it does not exist yet. Of two concurrent first sign-ins only one transaction
+ * succeeds; the other is cancelled as a whole (so its profile is never written) and reads the
+ * winner's userId. Lookups are a strongly consistent GetItem on that key: one read, never stale.
  */
 
 import { randomUUID } from 'node:crypto'
-import { TransactWriteCommand, QueryCommand } from '@aws-sdk/lib-dynamodb'
+import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 import type { Identity } from '../../domain/users/User.js'
 import type { IdentityRepository } from '../../domain/users/IdentityRepository.js'
 import { tableKeys, type DynamoDb } from './client.js'
@@ -12,11 +17,15 @@ import { tableKeys, type DynamoDb } from './client.js'
 type IdentityItem = {
   pk: string
   sk: string
-  gsi1pk: string
-  gsi1sk: string
   userId: string
   issuer: string
   subject: string
+}
+
+type IdentityOwnerItem = {
+  pk: string
+  sk: string
+  userId: string
 }
 
 type UserProfileItem = {
@@ -39,22 +48,11 @@ export class DynamoIdentityRepository implements IdentityRepository {
   async resolveUserId(identity: Identity): Promise<string> {
     const { issuer, subject } = identity
 
-    // Fast path: identity already exists.
-    const found = await this.db.send(
-      new QueryCommand({
-        TableName: this.tableName,
-        IndexName: 'GSI1',
-        KeyConditionExpression: 'gsi1pk = :pk AND gsi1sk = :sk',
-        ExpressionAttributeValues: { ':pk': tableKeys.gsi1pk(issuer), ':sk': tableKeys.gsi1sk(subject) },
-        ProjectionExpression: 'userId',
-        Limit: 1,
-      }),
-    )
+    // Fast path: the identity already has an owner.
+    const existing = await this.findOwner(issuer, subject)
+    if (existing) return existing
 
-    const existing = found.Items?.[0] as { userId: string } | undefined
-    if (existing) return existing.userId
-
-    // Slow path: first login — create user + identity in a transaction.
+    // First sign-in: create the user, its identity and the owner item, all or nothing.
     const userId = randomUUID()
     const now = new Date().toISOString()
 
@@ -72,17 +70,18 @@ export class DynamoIdentityRepository implements IdentityRepository {
     const identityItem: IdentityItem = {
       pk: tableKeys.userPk(userId),
       sk: tableKeys.identitySk(issuer, subject),
-      gsi1pk: tableKeys.gsi1pk(issuer),
-      gsi1sk: tableKeys.gsi1sk(subject),
       userId,
       issuer,
       subject,
     }
 
+    const ownerItem: IdentityOwnerItem = { ...this.ownerKey(issuer, subject), userId }
+
     try {
       await this.db.send(
         new TransactWriteCommand({
           TransactItems: [
+            { Put: { TableName: this.tableName, Item: ownerItem, ConditionExpression: 'attribute_not_exists(pk)' } },
             { Put: { TableName: this.tableName, Item: userItem } },
             { Put: { TableName: this.tableName, Item: identityItem } },
           ],
@@ -91,21 +90,28 @@ export class DynamoIdentityRepository implements IdentityRepository {
       return userId
     } catch (err) {
       if ((err as { name?: string }).name === 'TransactionCanceledException') {
-        // Another concurrent first-login won the race; re-read.
-        const retry = await this.db.send(
-          new QueryCommand({
-            TableName: this.tableName,
-            IndexName: 'GSI1',
-            KeyConditionExpression: 'gsi1pk = :pk AND gsi1sk = :sk',
-            ExpressionAttributeValues: { ':pk': tableKeys.gsi1pk(issuer), ':sk': tableKeys.gsi1sk(subject) },
-            ProjectionExpression: 'userId',
-            Limit: 1,
-          }),
-        )
-        const winner = retry.Items?.[0] as { userId: string } | undefined
-        if (winner) return winner.userId
+        // Another first sign-in won (its owner item exists now), or a concurrent write conflicted.
+        // Nothing of ours was written. Return the winner, if there is one.
+        const winner = await this.findOwner(issuer, subject)
+        if (winner) return winner
       }
       throw err
     }
+  }
+
+  private async findOwner(issuer: string, subject: string): Promise<string | undefined> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: this.ownerKey(issuer, subject),
+        ProjectionExpression: 'userId',
+        ConsistentRead: true,
+      }),
+    )
+    return (Item as Pick<IdentityOwnerItem, 'userId'> | undefined)?.userId
+  }
+
+  private ownerKey(issuer: string, subject: string) {
+    return { pk: tableKeys.identityOwnerPk(issuer, subject), sk: tableKeys.ownerSk() }
   }
 }

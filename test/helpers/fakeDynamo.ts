@@ -1,0 +1,119 @@
+/**
+ * In-memory stand-in for the DynamoDB Document Client, for adapter tests until DynamoDB Local
+ * exists (migration plan Phase 4).
+ *
+ * It covers only what the adapters under test send, and models the parts that matter for
+ * correctness: a transaction applies all its writes or none, `attribute_not_exists(pk)` is checked
+ * inside it, and each `send` yields to the event loop first so concurrent callers interleave the
+ * way two Lambda invocations would. Every command is recorded in `sent` so tests can assert how
+ * the table was read. A Query on GSI1 is answered from the base items (strongly consistent, which
+ * the real index is not), so tests that still go through it show the bug, not a missing feature.
+ */
+
+import { BatchWriteItemCommand } from '@aws-sdk/client-dynamodb'
+import { GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
+import { unmarshall } from '@aws-sdk/util-dynamodb'
+import type { DynamoDb } from '../../src/infrastructure/dynamo/client.js'
+
+type Item = Record<string, unknown> & { pk: string; sk: string }
+type Key = { pk: string; sk: string }
+
+const keyOf = (k: Key) => `${k.pk}\u0000${k.sk}`
+
+class CancelledError extends Error {
+  override name = 'TransactionCanceledException'
+  constructor(readonly CancellationReasons: { Code: string }[]) {
+    super('Transaction cancelled, please refer cancellation reasons for specific reasons')
+  }
+}
+
+export class FakeDynamo {
+  readonly items = new Map<string, Item>()
+  readonly sent: { name: string; input: Record<string, unknown> }[] = []
+
+  /** The fake, typed as the client the adapters take. */
+  get client(): DynamoDb {
+    return this as unknown as DynamoDb
+  }
+
+  get(key: Key): Item | undefined {
+    return this.items.get(keyOf(key))
+  }
+
+  all(): Item[] {
+    return [...this.items.values()]
+  }
+
+  async send(command: { input: unknown }): Promise<unknown> {
+    // Yield first, like a network call, so two concurrent callers both get past their reads.
+    await new Promise((resolve) => setImmediate(resolve))
+    const input = command.input as Record<string, unknown>
+    this.sent.push({ name: command.constructor.name, input })
+
+    if (command instanceof GetCommand) {
+      const item = this.get(input.Key as Key)
+      return { Item: item ? structuredClone(item) : undefined }
+    }
+    if (command instanceof PutCommand) {
+      this.items.set(keyOf(input.Item as Item), structuredClone(input.Item as Item))
+      return {}
+    }
+    if (command instanceof QueryCommand) {
+      const values = input.ExpressionAttributeValues as Record<string, string>
+      let items: Item[]
+      if (input.IndexName === 'GSI1' && input.KeyConditionExpression === 'gsi1pk = :pk AND gsi1sk = :sk') {
+        items = this.all().filter((i) => i.gsi1pk === values[':pk'] && i.gsi1sk === values[':sk'])
+      } else if (!input.IndexName && input.KeyConditionExpression === 'pk = :pk') {
+        items = this.all()
+          .filter((i) => i.pk === values[':pk'])
+          .sort((a, b) => a.sk.localeCompare(b.sk))
+      } else {
+        throw new Error('FakeDynamo: unsupported query')
+      }
+      return { Items: items.map((i) => structuredClone(i)) }
+    }
+    if (command instanceof ScanCommand) {
+      // Only the admin export's filters: `pk = :pk`, and `sk = :sk AND email = :email`.
+      const values = input.ExpressionAttributeValues as Record<string, string>
+      const match: Record<string, (i: Item) => boolean> = {
+        'pk = :pk': (i) => i.pk === values[':pk'],
+        'sk = :sk AND email = :email': (i) => i.sk === values[':sk'] && i.email === values[':email'],
+      }
+      const filter = match[input.FilterExpression as string]
+      if (!filter) throw new Error('FakeDynamo: unsupported scan')
+      return {
+        Items: this.all()
+          .filter(filter)
+          .map((i) => structuredClone(i)),
+      }
+    }
+    if (command instanceof TransactWriteCommand) return this.transact(input)
+    if (command instanceof BatchWriteItemCommand) {
+      const requests = Object.values(input.RequestItems as Record<string, { DeleteRequest?: { Key: never } }[]>)
+      for (const r of requests.flat()) {
+        if (!r.DeleteRequest) throw new Error('FakeDynamo: only DeleteRequest is supported')
+        this.items.delete(keyOf(unmarshall(r.DeleteRequest.Key) as Key))
+      }
+      return { UnprocessedItems: {} }
+    }
+    throw new Error(`FakeDynamo: unsupported command ${command.constructor.name}`)
+  }
+
+  private transact(input: Record<string, unknown>) {
+    type Op = { Put?: { Item: Item; ConditionExpression?: string }; Delete?: { Key: Key } }
+    const ops = input.TransactItems as Op[]
+    const reasons = ops.map((op) => {
+      const condition = op.Put?.ConditionExpression
+      if (!condition) return { Code: 'None' }
+      if (condition !== 'attribute_not_exists(pk)') throw new Error(`FakeDynamo: unsupported condition ${condition}`)
+      return this.items.has(keyOf(op.Put!.Item)) ? { Code: 'ConditionalCheckFailed' } : { Code: 'None' }
+    })
+    if (reasons.some((r) => r.Code !== 'None')) throw new CancelledError(reasons)
+    for (const op of ops) {
+      if (op.Put) this.items.set(keyOf(op.Put.Item), structuredClone(op.Put.Item))
+      else if (op.Delete) this.items.delete(keyOf(op.Delete.Key))
+      else throw new Error('FakeDynamo: unsupported transaction item')
+    }
+    return {}
+  }
+}

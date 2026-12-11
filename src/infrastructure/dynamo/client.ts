@@ -3,12 +3,15 @@
  *
  * Table layout:
  *   pk=USER#<userId>  sk=PROFILE               → user record
- *   pk=USER#<userId>  sk=IDENTITY#<iss>#<sub>  → identity map
+ *   pk=USER#<userId>  sk=IDENTITY#<iss>#<sub>  → identity record, kept with the user (export, deletion)
+ *   pk=IDENTITY#<iss>#<sub>  sk=OWNER          → which user an identity belongs to; written once with
+ *                                                 attribute_not_exists(pk), so one sign-in is one user
  *   pk=USER#<userId>  sk=TRIP#<tripId>          → trip document
  *   pk=USER#<userId>  sk=DEVICE#<installId>     → device record
  *   pk=INSTALL#<installId>  sk=OWNER            → which user holds a device (moved on re-register)
  *
- * GSI1 (gsi1pk, gsi1sk) — identity lookup: issuer → subject → userId
+ * Identities are resolved with a strongly consistent GetItem on the IDENTITY#…/OWNER item. No code
+ * reads GSI1 (gsi1pk, gsi1sk) any more.
  */
 
 import { DynamoDBClient, type DynamoDBClientConfig } from '@aws-sdk/client-dynamodb'
@@ -34,6 +37,6 @@ export const tableKeys = {
   tripSk: (tripId: string) => `TRIP#${tripId}`,
   deviceSk: (installId: string) => `DEVICE#${installId}`,
   installPk: (installId: string) => `INSTALL#${installId}`,
-  gsi1pk: (issuer: string) => `IDENTITY#${issuer}`,
-  gsi1sk: (subject: string) => subject,
+  identityOwnerPk: (issuer: string, subject: string) => `IDENTITY#${issuer}#${subject}`,
+  ownerSk: () => 'OWNER',
 }
