@@ -1,10 +1,10 @@
 /**
  * DynamoDB adapter for ExportService.
- * Queries by email via a GSI2 on email field (or a scan filtered by email for low volume).
- * For a trial, we use a Scan with a FilterExpression — acceptable at low data volumes.
+ * A user's data is one Query on pk = USER#<id>, followed to the last page. The email lookup is a
+ * Scan filtered on email (admin use, low frequency), also followed to the last page.
  */
 
-import { ScanCommand } from '@aws-sdk/lib-dynamodb'
+import { QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb'
 import type { ExportService, UserExport } from '../../domain/users/ExportService.js'
 import type { Destination } from '../../domain/trips/Trip.js'
 import { tableKeys, type DynamoDb } from './client.js'
@@ -40,27 +40,29 @@ export class DynamoExportService implements ExportService {
   ) {}
 
   async findByEmail(email: string): Promise<UserExport[]> {
-    // Scan for PROFILE items matching the email (admin use, low frequency).
-    const result = await this.db.send(
-      new ScanCommand({
-        TableName: this.tableName,
-        FilterExpression: 'sk = :sk AND email = :email',
-        ExpressionAttributeValues: { ':sk': tableKeys.profileSk(), ':email': email.toLowerCase() },
-      }),
-    )
+    // A Scan reads at most 1 MB per call and applies the filter afterwards, so a page can be empty
+    // while later pages hold matches: follow LastEvaluatedKey to the end.
+    // TODO(owner): a GSI on the normalized email of PROFILE items would replace this table scan,
+    // but it is a template.yaml and provisioned-capacity change, so the owner decides.
+    const userItems: UserItem[] = []
+    let startKey: Record<string, unknown> | undefined
+    do {
+      const page = await this.db.send(
+        new ScanCommand({
+          TableName: this.tableName,
+          FilterExpression: 'sk = :sk AND email = :email',
+          ExpressionAttributeValues: { ':sk': tableKeys.profileSk(), ':email': email.toLowerCase() },
+          ExclusiveStartKey: startKey,
+        }),
+      )
+      userItems.push(...((page.Items ?? []) as UserItem[]))
+      startKey = page.LastEvaluatedKey
+    } while (startKey)
 
-    const userItems = (result.Items ?? []) as UserItem[]
     return Promise.all(
       userItems.map(async (u) => {
         const userId = u.userId
-        const all = await this.db.send(
-          new ScanCommand({
-            TableName: this.tableName,
-            FilterExpression: 'pk = :pk',
-            ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
-          }),
-        )
-        const items = (all.Items ?? []) as Array<UserItem | IdentityItem | TripItem>
+        const items = await this.readUserItems(userId)
         const identities = items
           .filter((i) => (i as { sk: string }).sk.startsWith('IDENTITY#'))
           .map((i) => {
@@ -103,5 +105,24 @@ export class DynamoExportService implements ExportService {
         }
       }),
     )
+  }
+
+  /** Every item under pk = USER#<id>, across all pages. */
+  private async readUserItems(userId: string): Promise<Array<UserItem | IdentityItem | TripItem>> {
+    const items: Array<UserItem | IdentityItem | TripItem> = []
+    let startKey: Record<string, unknown> | undefined
+    do {
+      const page = await this.db.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          KeyConditionExpression: 'pk = :pk',
+          ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
+          ExclusiveStartKey: startKey,
+        }),
+      )
+      items.push(...((page.Items ?? []) as Array<UserItem | IdentityItem | TripItem>))
+      startKey = page.LastEvaluatedKey
+    } while (startKey)
+    return items
   }
 }
