@@ -32,12 +32,11 @@ profile="imontour-$env"
 region="eu-north-1"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 
-# Provisioned capacity of the app table itself (GSI1 not included), from
-# template.yaml Mappings.StageSettings TableRead/TableWrite. The alarms watch
-# the table only, so this is the share they compare against.
+# Provisioned capacity of the app table (it has no secondary index), from
+# template.yaml Mappings.StageSettings TableRead/TableWrite. Keep the two in step.
 case "$env" in
-  prod) alarm_set=full;    share=10 ;;
-  *)    alarm_set=minimal; share=3 ;;
+  prod) alarm_set=full;    share=15 ;;
+  *)    alarm_set=minimal; share=5 ;;
 esac
 
 account="$(aws sts get-caller-identity --profile "$profile" --query Account --output text)"

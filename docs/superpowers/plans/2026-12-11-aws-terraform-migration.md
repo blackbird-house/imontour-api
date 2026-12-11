@@ -104,7 +104,7 @@ Today each project has two CloudFormation stacks (`imontour-<env>-guardrails`, `
 
 ## Phase 4: App infrastructure (fix the existing modules)
 
-- [ ] **4.1** `dynamodb`: `PROVISIONED`, capacity from `env.hcl` (dev 5/5, staging 5/5, prod 15/15, GSI included), no PITR, `prevent_destroy` in staging and prod.
+- [ ] **4.1** `dynamodb`: `PROVISIONED`, capacity from `env.hcl` (dev 5/5, staging 5/5, prod 15/15; no secondary index), no PITR, `prevent_destroy` in staging and prod.
 - [ ] **4.2** `cognito`: Lite tier, default email sender, no SMS, tag `app=imontour`.
 - [ ] **4.3** `lambda`: Node 22 arm64, 256 MB, 10 s, permissions boundary on every role, one log group per function with 14-day retention, SSM read on `/imontour/<env>/*` only.
 - [ ] **4.4** `api`: HTTP API with Cognito JWT authorizer, stage throttling, 14-day access logs.

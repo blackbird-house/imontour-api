@@ -19,33 +19,28 @@ Parameters:
 Mappings:
   # DynamoDB: the Always Free tier is 25 RCU + 25 WCU of PROVISIONED capacity
   # (on-demand is not free). Until we know whether that is per project or shared
-  # by the three projects, the three tables (GSI1 included) add up to 25/25:
-  # dev 5/5, staging 5/5, prod 15/15. scripts/aws-guardrails.sh alarms on the
-  # table share (TableRead/TableWrite), so keep the two in step.
+  # by the three projects, the three tables add up to 25/25: dev 5/5,
+  # staging 5/5, prod 15/15. The table has no secondary index, so it gets all
+  # of it. scripts/aws-guardrails.sh alarms on the same share, so keep the two
+  # in step.
   # API Gateway: stage throttling (requests per second, burst) so a runaway
   # client can't eat the $10/month cap.
   StageSettings:
     dev:
-      TableRead: 3
-      TableWrite: 3
-      IndexRead: 2
-      IndexWrite: 2
+      TableRead: 5
+      TableWrite: 5
       ThrottleRate: 10
       ThrottleBurst: 20
       Protected: 'false'
     staging:
-      TableRead: 3
-      TableWrite: 3
-      IndexRead: 2
-      IndexWrite: 2
+      TableRead: 5
+      TableWrite: 5
       ThrottleRate: 10
       ThrottleBurst: 20
       Protected: 'false'
     prod:
-      TableRead: 10
-      TableWrite: 10
-      IndexRead: 5
-      IndexWrite: 5
+      TableRead: 15
+      TableWrite: 15
       ThrottleRate: 50
       ThrottleBurst: 100
       Protected: 'true'
@@ -102,22 +97,11 @@ Resources:
       AttributeDefinitions:
         - { AttributeName: pk, AttributeType: S }
         - { AttributeName: sk, AttributeType: S }
-        - { AttributeName: gsi1pk, AttributeType: S }
-        - { AttributeName: gsi1sk, AttributeType: S }
       KeySchema:
         - { AttributeName: pk, KeyType: HASH }
         - { AttributeName: sk, KeyType: RANGE }
-      GlobalSecondaryIndexes:
-        # Identity lookup: issuer + subject -> userId. Keys only.
-        - IndexName: GSI1
-          KeySchema:
-            - { AttributeName: gsi1pk, KeyType: HASH }
-            - { AttributeName: gsi1sk, KeyType: RANGE }
-          Projection:
-            ProjectionType: KEYS_ONLY
-          ProvisionedThroughput:
-            ReadCapacityUnits: !FindInMap [StageSettings, !Ref Stage, IndexRead]
-            WriteCapacityUnits: !FindInMap [StageSettings, !Ref Stage, IndexWrite]
+      # No secondary index: sign-ins resolve users with a consistent GetItem on
+      # the identity's owner item (pk=IDENTITY#<issuer>#<subject>, sk=OWNER).
       DeletionProtectionEnabled: !If [IsProtected, true, false]
       Tags:
         - { Key: app, Value: imontour }
