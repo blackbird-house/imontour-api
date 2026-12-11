@@ -57,7 +57,7 @@ export function resolveRemoteTarget(env: Record<string, string | undefined>): Re
 
 /**
  * The remote target from env, or null. Local mode (the app booted in-process) ran on Postgres and was
- * removed with it in the serverless migration's Phase 1; Phase 4 brings it back on DynamoDB Local.
+ * removed with it in the serverless migration's Phase 1; `npm run local` (Phase 4) provides a local server to point it at.
  */
 export async function createTarget(env: Record<string, string | undefined> = process.env): Promise<ApiTarget | null> {
   const remote = resolveRemoteTarget(env)

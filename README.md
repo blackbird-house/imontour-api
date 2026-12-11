@@ -2,7 +2,7 @@
 
 REST backend for the Imontour iOS/macOS trip-planning app. It is a **document store**: it saves, versions and returns trip documents per user. All trip rules (colors, timing, validation of itineraries) are applied by the client; the server only checks the document shape.
 
-TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFormation/SAM ([`template.yaml`](template.yaml)). The move from Vercel and Postgres is in progress: see the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Phases 1 and 2 (removing Postgres and Vercel, the SAM template) are done. In Phase 3 the routes moved from Hono to a small Lambda HTTP kit (`src/adapters/http/`) with one entry point per function (`src/handlers/`); DynamoDB Local (Phase 4) and the deploys come next.
+TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFormation/SAM ([`template.yaml`](template.yaml)). The move from Vercel and Postgres is in progress: see the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Phases 1 and 2 (removing Postgres and Vercel, the SAM template) are done. In Phase 3 the routes moved from Hono to a small Lambda HTTP kit (`src/adapters/http/`) with one entry point per function (`src/handlers/`); Phase 4 (local development on DynamoDB Local) is done; the dev deploy comes next.
 
 - Design: [docs/superpowers/specs/2026-10-20-imontour-api-design.md](docs/superpowers/specs/2026-10-20-imontour-api-design.md)
 - Plan: [docs/superpowers/plans/2026-10-20-imontour-api.md](docs/superpowers/plans/2026-10-20-imontour-api.md)
@@ -14,14 +14,27 @@ TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFor
 
 ## Quick start (local)
 
-> **Local server: not available until Phase 4** of the serverless migration. The Postgres-based local server (`npm run dev`, `npm run local`, `npm run db:up`) was removed in Phase 1; Phase 4 brings it back with DynamoDB Local and `sam local start-api`. Until then the commands below describe the target workflow.
-
-Prerequisites: Node 22.9+ (`.nvmrc` pins 22).
+Prerequisites: Node 22.9+ (`.nvmrc` pins 22) and Docker (for DynamoDB Local).
 
 ```sh
 npm ci
 cp env/local.env.example .env     # then set AUTH_JWT_SECRET to any local value
+npm run local                     # starts DynamoDB Local, creates the table, serves the API on http://localhost:3000
 ```
+
+`npm run local` runs `npm run dynamo:up` (below), then `scripts/local-server.ts`: one Node process that serves every route in [`template.yaml`](template.yaml) with **the same Lambda handlers that are deployed** (`src/handlers/*.ts`), turning each HTTP request into the API Gateway event the handler would receive. It reads `.env`, refuses to start unless `APP_ENV=local` and `AWS_ENDPOINT_URL_DYNAMODB` is set (so it can never reach real AWS), and a route no function serves answers `404 {"message":"Not Found"}` like API Gateway. There is no gateway authorizer, so with `APP_ENV=local` the handlers verify the bearer token themselves (HS256, `AUTH_JWT_SECRET`). Code changes need a restart.
+
+Why not `sam local start-api`? SAM only overrides environment variables the template already declares, so it cannot give the functions `AWS_ENDPOINT_URL_DYNAMODB` or `AUTH_JWT_SECRET` (found by trying it: the health check went to real AWS). Supporting it would mean declaring local-only variables in `template.yaml`, which is deployed, so that stays an owner decision.
+
+### DynamoDB Local
+
+| Command | What it does |
+|---|---|
+| `npm run dynamo:up` | `docker compose up -d --wait` (the `amazon/dynamodb-local` image on `127.0.0.1:8000`, in-memory, see [`docker-compose.yml`](docker-compose.yml)), then `dynamo:init` |
+| `npm run dynamo:init` | creates the table `DYNAMODB_TABLE` (default `imontour-local`) if it is missing, with the keys and TTL attribute read from the `Table` resource in [`template.yaml`](template.yaml), so local and deployed tables cannot drift. Safe to repeat. Refuses any endpoint that is not local |
+| `npm run dynamo:down` | `docker compose down`. The data is in memory, so this empties it |
+
+The endpoint is `AWS_ENDPOINT_URL_DYNAMODB` (default `http://127.0.0.1:8000`). Other scripts: `npm run sam:build` (`sam build`; `npm run build` is the type-check), `npm run deploy:dev` / `deploy:prod` (`sam build && sam deploy --config-env <env>`; the owner's step, see [Deploying](#deploying)) and `npm run logs:dev` (`sam logs --tail`).
 
 In another terminal, get a local token and call the API:
 
@@ -104,7 +117,7 @@ curl -s -X PATCH $BASE/v1/me \
 
 | Environment | AWS project (CLI profile) | Deployed from |
 |---|---|---|
-| local | none (DynamoDB Local, Phase 4) | your machine |
+| local | none (DynamoDB Local, `npm run local`) | your machine |
 | dev | `imontour-dev` | `develop` branch |
 | staging | `imontour-staging` | `staging` branch |
 | prod | `imontour-prod` | `v*` tags |
@@ -126,7 +139,7 @@ curl -s -X PATCH $BASE/v1/me \
 | `USER_POOL_ID` | no | dev, staging, prod (users function) | Cognito user pool whose user `DELETE /v1/me` deletes. Set by `template.yaml` | none |
 | `APPLE_AUDIENCES`, `GOOGLE_AUDIENCES` | no | sign-in trigger function only | Comma-separated allowed `aud` of Apple and Google ID tokens; from the `AppleAudiences`/`GoogleAudiences` template parameters. Empty: that provider is off | none |
 | `SECRETS_PATH` | dev, staging, prod (users and admin functions) | dev, staging, prod | SSM parameter path the secrets are read from at cold start, e.g. `/imontour/dev/`. Set by `template.yaml` | none |
-| `AWS_ENDPOINT_URL_DYNAMODB` | local only | local | DynamoDB Local endpoint, read by the AWS SDK | none |
+| `AWS_ENDPOINT_URL_DYNAMODB` | local only | local | DynamoDB Local endpoint, read by the AWS SDK. In `.env` it is `http://127.0.0.1:8000`; `npm run local` refuses to start without it. Also set locally: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (any value; the SDK wants credentials, DynamoDB Local ignores them) | `http://127.0.0.1:8000` (scripts and tests) |
 
 **Secrets, deployed:** the `APPLE_*`, `APNS_*` and `ADMIN_API_KEY` values are not environment variables in AWS (CloudFormation cannot put SecureStrings into them). At cold start the users function reads `apple/team-id`, `apple/key-id`, `apple/private-key`, `apple/client-id`, `apns/team-id`, `apns/key-id`, `apns/private-key` and `apns/topics`, and the admin function reads `admin-api-key`, as SecureString parameters under `SECRETS_PATH` (`GetParameters` by exact name, decrypted; `src/handlers/container.ts`). SSM is then the only source: a parameter that does not exist leaves its feature off, as an unset variable does. With `APP_ENV=local` nothing is read from SSM and the environment variables above apply.
 
@@ -315,7 +328,8 @@ Edit `config/remote-config.json` and ship it with a deploy: the system function 
 ## Testing
 
 ```sh
-npm test            # vitest (everything)
+npm test            # vitest (everything; the DynamoDB Local suite is skipped if it is not running)
+npm run test:local  # same, under the shared-resource lock, for runs that use DynamoDB Local
 npm run test:api    # only the black-box HTTP suite in test/api
 npm run test:coverage  # vitest with v8 coverage of src/ (text table + HTML report in coverage/)
 npm run lint        # eslint
@@ -324,13 +338,23 @@ npm run format      # prettier --write . (config in .prettierrc.json; docs and R
 npm run format:check # prettier --check . (what CI runs; fails if any file is unformatted)
 ```
 
-Tests need no database or Docker. The route, repository and auth tests that ran on Postgres were removed in Phase 1; the behaviours they covered are listed in [the removed-tests note](docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md). The route behaviours are ported as handler tests (`test/adapters/http/routes/`, through `defineRoutes` over in-memory use cases from `test/helpers/memoryHandlers.ts`); the repository ones follow in Phase 4 (DynamoDB Local). `test/handlers/contract.test.ts` checks that `template.yaml`, the contract (`operations.ts`) and the handlers' route tables list the same routes.
+Most tests need no database or Docker. The route, repository and auth tests that ran on Postgres were removed in Phase 1; the behaviours they covered are listed in [the removed-tests note](docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md). The route behaviours are ported as handler tests (`test/adapters/http/routes/`, through `defineRoutes` over in-memory use cases from `test/helpers/memoryHandlers.ts`). `test/handlers/contract.test.ts` checks that `template.yaml`, the contract (`operations.ts`) and the handlers' route tables list the same routes.
+
+**DynamoDB Local suite.** `test/adapters/dynamo/DynamoLocal.test.ts` runs the Dynamo adapters against real DynamoDB Local (concurrent first sign-ins make one user, a token is claimed once, revision checks, a device moves between accounts, account deletion and export across more than one 25-item batch), because the in-memory fake in `test/helpers/fakeDynamo.ts` only models what the adapters send. Each run creates its own table (`imontour-test-<uuid>`, same keys as `template.yaml`) and drops it afterwards. If nothing answers at `AWS_ENDPOINT_URL_DYNAMODB`, the suite is **skipped** and a `[dynamo-local]` line says how to start it:
+
+```sh
+npm run dynamo:up
+npm run test:local     # or: scripts/resource-lock.sh run --owner <tag>/<id> -- npm test
+npm run dynamo:down
+```
+
+The container is a shared resource: wrap runs that use it in `scripts/resource-lock.sh run` (`test:local` does), so two sessions do not use it at once. CI has no DynamoDB Local yet, so it skips the suite.
 
 ### Black-box API tests (`test/api`)
 
 `test/api` talks to a base URL over **real HTTP** and checks the whole contract: config ETag/304, auth failures, the trip lifecycle with `ETag`/`If-Match`/`Location`, pagination, 412/413/415/422/428, per-user isolation, `/v1/me` and the error shape.
 
-- **Default (`npm test`, CI):** skipped. Running it against a local server comes back in Phase 4.
+- **Default (`npm test`, CI):** skipped. To run it against the local server (`npm run local`; also set `API_TEST_TOKEN_OTHER=$(npm run -s token <another-uuid>)`): `API_BASE_URL=http://localhost:3000 API_TEST_TOKEN=$(npm run -s token) API_TEST_ALLOW_REMOTE=1 npm run test:api` (the opt-in is needed even for localhost).
 - **Remote:** to check a running server (dev or staging), set all of:
 
   ```sh
@@ -433,11 +457,12 @@ src/                  hexagonal layers, see docs/architecture/layering.md
                       container.ts is the composition root that builds every adapter
   env.ts, uuid.ts     environment validation, shared UUID pattern
   openapi.ts, bruno.ts, collection.ts, legalPages.ts   generators
+docker-compose.yml    DynamoDB Local for development and tests
 template.yaml         SAM template (the app's AWS resources: table, user pool, HTTP API, functions, logs)
 samconfig.toml        SAM CLI settings per environment (stack, profile, bucket, deploy role)
 bootstrap.yaml        per-project deploy identity (OIDC, roles, artifacts bucket)
 infra/aws/            per-project cost guardrails stack
-scripts/              aws-bootstrap.sh, aws-guardrails.sh, token, generate-openapi, generate-collection, build-legal;
+scripts/              aws-bootstrap.sh, aws-guardrails.sh, token, local-server, dynamo-local-init (lib/: template reading, routing, DynamoDB Local helpers), generate-openapi, generate-collection, build-legal;
                       claim-task.sh, autopilot.sh, resource-lock.sh (working agreement)
 docs/                 adr/, architecture/layering.md, features/ (PRDs), release/checklist.md, superpowers/ (older specs and plans)
 GLOSSARY.md           shared domain terms

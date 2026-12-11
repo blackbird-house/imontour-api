@@ -23,7 +23,7 @@ Everything there applies here. This file only adds what is specific to this repo
 
   The gate also needs an independent review by a different agent, with nothing blocking.
 
-- **Full suite, once per epic:** `npm test` (vitest; needs no database or Docker today). From Phase 4 of the serverless migration, runs that use DynamoDB Local go under `scripts/resource-lock.sh run --owner <tag>/<id> --`. `npm run test:api` (black-box against a deployed environment) is the acceptance suite: run it only when the user asks.
+- **Full suite, once per epic:** `npm test` (vitest; the DynamoDB Local suite is skipped unless `npm run dynamo:up` is running). Runs that use DynamoDB Local go under `scripts/resource-lock.sh run --owner <tag>/<id> --` (`npm run test:local` does, owner from `DYNAMO_LOCK_OWNER`), and the full run for an epic should include it. `npm run test:api` (black-box against a deployed environment) is the acceptance suite: run it only when the user asks.
 - **Stop list additions:**
   - anything that deploys, or that creates or changes an AWS resource: `template.yaml`, `samconfig.toml`, `bootstrap.yaml`, `infra/aws/`, the `scripts/aws-*.sh` scripts
   - anything that could push spend toward the $10/month cap (see below)
@@ -44,7 +44,7 @@ The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and fol
 
 ## Current stage
 
-- `serverless`: phases 0–2 merged (Postgres and Vercel removed, `template.yaml` as the deployment source). Phase 3: the routes run on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono is gone, and an architecture test enforces the layers (serverless/4.1–4.7, on `epic/serverless`). Left in Phase 3: newest-first trips and the email-lookup index, both deferred (they need a GSI, the owner decides). DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
+- `serverless`: phases 0–2 merged (Postgres and Vercel removed, `template.yaml` as the deployment source). Phase 3: the routes run on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono is gone, and an architecture test enforces the layers (serverless/4.1–4.7, on `epic/serverless`). Left in Phase 3: newest-first trips and the email-lookup index, both deferred (they need a GSI, the owner decides). Phase 4 is done: local development on DynamoDB Local (`npm run local`). The dev deploy and CI deploys are next.
 - `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9, also waits on `serverless/4`, the Lambda handlers), and session handling with the app team (10).
 - `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 (the reminder scheduler, retention, announcements) are specified.
 - `chat`, `follow`: open questions answered to the app team (`docs/chat/decisions.md`, `docs/follow/decisions.md`). Their tasks still describe Postgres and need rewriting for DynamoDB before they start.
@@ -62,6 +62,7 @@ The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and fol
 
 ```bash
 npm run build            # type-check src, tests and scripts
+npm run dynamo:up        # DynamoDB Local (docker) + table; then `npm run local` serves the API on :3000, `npm run test:local` runs the DynamoDB Local suite
 npm run lint && npm run format:check
 npm test                 # full unit/integration suite (once per epic)
 npm run openapi:check && npm run collection:check && npm run legal:check

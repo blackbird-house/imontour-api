@@ -624,7 +624,7 @@
         "testStrategy": "Adapter tests run against DynamoDB Local; npm run local serves the API.",
         "priority": "medium",
         "dependencies": [4],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
