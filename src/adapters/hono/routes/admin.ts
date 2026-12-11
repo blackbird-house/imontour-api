@@ -8,7 +8,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { HttpApiError, payloadTooLarge } from '../http/errors.js'
-import { UnauthorizedError } from '../../auth/JwtVerifier.js'
+import { UnauthorizedError } from '../../../application/ports/IdentityVerifier.js'
 import type { ExportService } from '../../../application/admin/UserExportReader.js'
 
 function sameSecret(given: string, expected: string): boolean {

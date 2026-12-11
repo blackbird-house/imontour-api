@@ -13,7 +13,7 @@ import {
   PreconditionRequiredError,
   StaleRevisionError,
 } from '../../../domain/shared/errors.js'
-import { ServiceUnavailableError, UnauthorizedError } from '../../auth/JwtVerifier.js'
+import { ServiceUnavailableError, UnauthorizedError } from '../../../application/ports/IdentityVerifier.js'
 
 export class HttpApiError extends Error {
   constructor(
@@ -68,10 +68,10 @@ export function errorHandler(err: Error, c: Context): Response {
 
   // Auth errors.
   if (err instanceof UnauthorizedError) {
-    return c.json({ error: { code: err.code, message: err.message } }, 401)
+    return c.json({ error: { code: 'unauthorized', message: err.message } }, 401)
   }
   if (err instanceof ServiceUnavailableError) {
-    return c.json({ error: { code: err.code, message: err.message } }, 503)
+    return c.json({ error: { code: 'service_unavailable', message: err.message } }, 503)
   }
 
   // Domain errors translated to HTTP.

@@ -4,7 +4,11 @@
 
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose'
 import type { Identity } from '../../domain/users/User.js'
-import type { IdentityVerifier } from '../../application/ports/IdentityVerifier.js'
+import {
+  ServiceUnavailableError,
+  UnauthorizedError,
+  type IdentityVerifier,
+} from '../../application/ports/IdentityVerifier.js'
 
 export type JwtConfig = {
   issuer: string
@@ -12,26 +16,6 @@ export type JwtConfig = {
   jwksUrl?: string
   jwtSecret?: string
 }
-
-class ServiceUnavailableError extends Error {
-  readonly status = 503
-  readonly code = 'service_unavailable'
-  constructor() {
-    super('Authentication service unavailable')
-    this.name = 'ServiceUnavailableError'
-  }
-}
-
-class UnauthorizedError extends Error {
-  readonly status = 401
-  readonly code = 'unauthorized'
-  constructor() {
-    super('Invalid or missing token')
-    this.name = 'UnauthorizedError'
-  }
-}
-
-export { ServiceUnavailableError, UnauthorizedError }
 
 const ASYMMETRIC_ALGS = ['ES256', 'RS256', 'EdDSA']
 const MAX_SUBJECT_LENGTH = 255
@@ -85,7 +69,7 @@ export class JwtVerifier implements IdentityVerifier {
         : await jwtVerify(token, this.resolveKey as JWTVerifyGetKey, opts)
       payload = result.payload
     } catch (err) {
-      if ((err as { status?: number }).status === 503) throw err
+      if (err instanceof ServiceUnavailableError) throw err
       throw new UnauthorizedError()
     }
 

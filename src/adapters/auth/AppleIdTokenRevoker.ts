@@ -1,12 +1,9 @@
-/** Port + adapters for revoking a Sign in with Apple grant at account deletion. */
+/** Adapters for the AppleTokenRevoker port: Apple's REST API, and a no-op for runs without Apple keys. */
 
 import { SignJWT, importPKCS8 } from 'jose'
+import type { AppleTokenRevoker } from '../../application/ports/AppleTokenRevoker.js'
 
-export interface AppleRevoker {
-  revoke(authorizationCode: string): Promise<void>
-}
-
-export class NoopAppleRevoker implements AppleRevoker {
+export class NoopAppleTokenRevoker implements AppleTokenRevoker {
   async revoke(_authorizationCode: string): Promise<void> {}
 }
 
@@ -21,7 +18,7 @@ export type AppleRevokerConfig = {
 const APPLE_ORIGIN = 'https://appleid.apple.com'
 const TIMEOUT_MS = 5000
 
-export class AppleTokenRevoker implements AppleRevoker {
+export class AppleIdTokenRevoker implements AppleTokenRevoker {
   private readonly pem: string
   constructor(
     private readonly config: AppleRevokerConfig,

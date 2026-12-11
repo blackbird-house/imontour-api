@@ -9,7 +9,7 @@ import {
   CognitoIdentityProviderAdmin,
   createIdentityProviderAdmin,
 } from '../../../src/adapters/auth/CognitoIdentityProviderAdmin.js'
-import { NoopIdentityProviderAdmin } from '../../../src/application/ports/IdentityProviderAdmin.js'
+import { NoopIdentityProviderAdmin } from '../../../src/adapters/auth/NoopIdentityProviderAdmin.js'
 
 const POOL = 'eu-north-1_AbC123'
 const ISSUER = `https://cognito-idp.eu-north-1.amazonaws.com/${POOL}`

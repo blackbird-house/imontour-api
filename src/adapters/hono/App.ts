@@ -8,7 +8,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { logger } from 'hono/logger'
 import { requestId } from 'hono/request-id'
 import { MAX_BODY_BYTES } from '../http/body.js'
-import type { AppleRevoker } from '../auth/AppleTokenRevoker.js'
+import type { AppleTokenRevoker } from '../../application/ports/AppleTokenRevoker.js'
 import type { IdentityProviderAdmin } from '../../application/ports/IdentityProviderAdmin.js'
 import type { IdentityVerifier } from '../../application/ports/IdentityVerifier.js'
 import type { RemoteConfigPort } from '../../application/ports/RemoteConfigSource.js'
@@ -37,7 +37,7 @@ export type AppDeps = {
   verifier: IdentityVerifier
   identityRepo: IdentityRepository
   identityAdmin: IdentityProviderAdmin
-  appleRevoker: AppleRevoker
+  appleRevoker: AppleTokenRevoker
   health: HealthPort
   remoteConfig: RemoteConfigPort
   devices: DeviceRepository

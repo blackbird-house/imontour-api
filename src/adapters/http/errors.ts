@@ -5,7 +5,7 @@
  */
 
 import { ZodError } from 'zod'
-import { ServiceUnavailableError, UnauthorizedError } from '../auth/JwtVerifier.js'
+import { ServiceUnavailableError, UnauthorizedError } from '../../application/ports/IdentityVerifier.js'
 import {
   DuplicateTripError,
   NotFoundError,
@@ -50,8 +50,8 @@ export function toErrorResponse(err: unknown, requestId: string): HttpResponse {
     return json(err.status, { ...err.extra, ...errorBody(err.code, err.message) })
   }
 
-  if (err instanceof UnauthorizedError) return json(401, errorBody(err.code, err.message))
-  if (err instanceof ServiceUnavailableError) return json(503, errorBody(err.code, err.message))
+  if (err instanceof UnauthorizedError) return json(401, errorBody('unauthorized', err.message))
+  if (err instanceof ServiceUnavailableError) return json(503, errorBody('service_unavailable', err.message))
 
   if (err instanceof NotFoundError) return notFoundResponse()
   if (err instanceof DuplicateTripError) {

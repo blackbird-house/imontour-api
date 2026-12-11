@@ -5,7 +5,7 @@
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import type { AuthVariables } from '../middleware/auth.js'
 import type { UserService } from '../../../application/users/UserService.js'
-import type { AppleRevoker } from '../../auth/AppleTokenRevoker.js'
+import type { AppleTokenRevoker } from '../../../application/ports/AppleTokenRevoker.js'
 import type { IdentityProviderAdmin } from '../../../application/ports/IdentityProviderAdmin.js'
 import { deleteMe, getMe, updateMe } from '../contract/me.js'
 
@@ -15,7 +15,7 @@ export function registerMeRoutes(
   app: MeApp,
   service: UserService,
   identityAdmin: IdentityProviderAdmin,
-  appleRevoker: AppleRevoker,
+  appleRevoker: AppleTokenRevoker,
 ): void {
   app.openapi(getMe, async (c) => {
     const user = await service.get({ userId: c.get('userId') })
