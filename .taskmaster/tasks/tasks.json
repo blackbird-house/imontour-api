@@ -249,7 +249,7 @@
         "testStrategy": "Docs only. Every question has a written answer, every AWS option has its cost, and tasks 7 to 10 match the design.",
         "priority": "medium",
         "dependencies": [5],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
