@@ -1,7 +1,7 @@
 # AWS account setup plan (dev, staging, prod)
 
 Status: draft, 2026-12-11. Owner: Rici. Goal: three isolated environments on the
-new AWS experience, at zero spend, with a billing login and a daily login kept
+new AWS experience, within a $10/month spend cap in total (decided 2026-12-11; dev $2, staging $2, prod $6), with a billing login and a daily login kept
 apart.
 
 This plan sits **before** the SAM migration plan
@@ -158,19 +158,21 @@ address given to the script.
   metrics in total across the projects: prod 6 (Lambda errors and throttles,
   table read/write above 80% of its share, table read/write throttles), dev
   and staging 2 each (Lambda errors and throttles).
-- Budget `imontour-<env> spend before credits`: emails when the month's cost
-  **before credits** passes $0.01, or is forecast to pass $1. Counting before
+- Budget `imontour-<env> spend before credits`: limit = the project's share
+  of the $10/month cap (dev $2, staging $2, prod $6, updated 2026-12-11).
+  Emails when the month's cost **before credits** passes $0.50, passes 80% of
+  the share, or is forecast to pass the share. Counting before
   credits means it warns while the credits are still paying, unlike AWS's own
   "My Zero-Spend Budget" in dev, which counts after credits.
 - Dev already has AWS's "Free plan credits usage" budget (25/50/80/100% of the
   $120 credits). It is left as is.
 
 ### Phase 4: Deploy plumbing per project (me)
-1. Dev: `imontour-bootstrap` is deployed, but with the old, broader deploy
-   role. Update it with the scoped version in `bootstrap.yaml`.
-2. Deploy `bootstrap.yaml` to staging and prod (needs the
-   `imontour-bootstrap-cfn` service role created first, as in dev).
-3. Deploy from your laptop: `sam deploy --config-env dev --profile imontour-dev`.
+1. Done 2026-12-11: `scripts/aws-bootstrap.sh <env>` deployed the scoped
+   `bootstrap.yaml` to dev (updated), staging and prod (new), each with its
+   own `imontour-bootstrap-cfn` service role. Each deploy role trusts only its
+   own trigger: dev `develop`, staging `staging`, prod `v*` tags.
+2. Deploy from your laptop: `sam deploy --config-env dev --profile imontour-dev`.
    No keys stored anywhere; `aws login` sessions last 12 hours and renew for 90
    days.
 
@@ -180,7 +182,7 @@ designed, one OIDC provider and deploy role per project. No keys anywhere.
 
 ### Phase 6: Before the Free plan ends (you + me, May 2027)
 - Upgrade to Paid, set a spend limit per project (minimum $20, it pauses the
-  project if reached) and keep the $0.01 budgets as the early warning.
+  project if reached) and keep the $2/$2/$6 budgets as the early warning.
 - Re-check that every env is inside Always Free limits (section 4).
 
 ---

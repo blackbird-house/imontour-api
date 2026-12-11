@@ -1,18 +1,29 @@
 # imontour-api: agent instructions
 
-## AWS: zero spend
+## AWS: $10/month spend cap
 
-This AWS project runs on a zero-spend budget. Every AWS design, resource or change must stay inside what is free (Always Free limits, or the Free plan credits only when nothing free fits and the user agrees).
+This AWS project may spend at most **$10 per month in total** across dev, staging and prod (decided 2026-12-11; shares dev $2, staging $2, prod $6). Free options still come first; the cap exists for API Gateway HTTP API, which is not always free.
+
+- Anything that would push the forecast past $10 needs the user's OK first.
 - Before proposing or creating anything on AWS, check its price and free-tier limit in this project's Region (eu-north-1), and say what it costs at our expected usage.
 - Prefer the free option even when it is less convenient (for example DynamoDB provisioned capacity inside 25 WCU/25 RCU instead of on-demand; no NAT gateways, no idle compute, no paid KMS keys, short log retention).
-- If nothing free does the job, stop and tell the user the cost and the alternatives before doing it.
-- Every environment needs cost guardrails (budget alerts at $0.01, billing alarms) before anything else is deployed.
+- If nothing free does the job, tell the user the cost and the alternatives before doing it.
+- Every environment needs cost guardrails (budget alerts, billing alarms) before anything else is deployed.
+
+## Infrastructure: everything in code
+
+Nothing is set up by hand in a console. Every AWS resource, setting, secret and piece of config lives in this repo and is deployed from it, so the project can be rebuilt or ported from the repo alone.
+
+- Today that is CloudFormation: SAM `template.yaml` for the app, `bootstrap.yaml` and `infra/aws/guardrails.yaml` per project (plan: `docs/superpowers/plans/2026-12-11-serverless-sam-migration.md`). Moving to Terraform + Terragrunt comes later (`docs/superpowers/plans/2026-12-11-aws-terraform-migration.md`).
+- Secrets are committed encrypted with SOPS + age (`secrets/<env>.enc.yaml`) and pushed to SSM Parameter Store SecureString by script, never typed into a console.
+- If something can only be done in a dashboard, say so and record it in the "What can't be code" table of the Terraform plan.
 
 ## AWS: help level
 
 help_level: HIGH (the user is new to AWS). Explain what each step does and why before running it, suggest better alternatives, and flag best practices and trade-offs; still do what the user chooses.
 
 <!-- BEGIN AWS Agent Toolkit rules -->
+
 # AWS Guidance for the new AWS experience
 
 This user has signed up for the new AWS experience. This experience lets you sign into AWS using a social provider and requires the following additional context.
@@ -87,4 +98,5 @@ Constraints for each level:
 - MUST suggest alternatives when a better approach exists
 - MUST flag best practices and explain trade-offs
 - MUST still execute the user's choice if they disagree with a suggestion
+
 <!-- END AWS Agent Toolkit rules -->

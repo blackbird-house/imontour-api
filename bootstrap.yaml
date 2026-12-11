@@ -6,10 +6,6 @@ Description: >-
   No long-lived access keys anywhere.
 
 Parameters:
-  GitHubRepo:
-    Type: String
-    Default: blackbird-house/imontour-api
-    Description: owner/name of the repository allowed to deploy.
   ResourcePrefix:
     Type: String
     Default: imontour
@@ -17,6 +13,14 @@ Parameters:
   ArtifactRetentionDays:
     Type: Number
     Default: 30
+  DeploySubjects:
+    Type: CommaDelimitedList
+    Description: >-
+      GitHub OIDC subjects allowed to assume the deploy role in THIS account,
+      e.g. repo:<owner>/<repo>:ref:refs/heads/develop. One environment per
+      account, so each lists only its own trigger: dev = the develop branch,
+      staging = the staging branch, prod = v* tags. If a workflow job uses a
+      GitHub environment, its subject is repo:<repo>:environment:<name>.
 
 Resources:
   GitHubOidcProvider:
@@ -313,12 +317,8 @@ Resources:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
               StringLike:
-                # Only pushes to develop (dev) and v* tags (prod) may deploy.
-                # If a workflow job uses a GitHub environment, its sub is
-                # repo:<repo>:environment:<name> instead: add that here.
-                token.actions.githubusercontent.com:sub:
-                  - !Sub 'repo:${GitHubRepo}:ref:refs/heads/develop'
-                  - !Sub 'repo:${GitHubRepo}:ref:refs/tags/v*'
+                # Only this environment's trigger may deploy (see DeploySubjects).
+                token.actions.githubusercontent.com:sub: !Ref DeploySubjects
       Policies:
         - PolicyName: sam-deploy
           PolicyDocument:
