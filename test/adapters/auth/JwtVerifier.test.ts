@@ -41,3 +41,45 @@ describe('JwtVerifier email claim', () => {
     expect(identity.email).toBeUndefined()
   })
 })
+
+describe('JwtVerifier audience', () => {
+  const verifier = new JwtVerifier({ issuer, audience, jwtSecret })
+  const key = new TextEncoder().encode(jwtSecret)
+
+  /** A token with exactly these claims besides sub, iss, iat and exp (no aud unless given). */
+  function bare(claims: Record<string, unknown>): Promise<string> {
+    return new SignJWT(claims)
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject(sub)
+      .setIssuer(issuer)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(key)
+  }
+
+  it('accepts an ID token whose aud is the client id, also inside a list', async () => {
+    expect(await verifier.verify(await token({}))).toEqual({ issuer, subject: sub })
+    expect(await verifier.verify(await bare({ aud: ['other', audience] }))).toEqual({ issuer, subject: sub })
+  })
+
+  it('accepts a Cognito access token: no aud, client_id is the client id', async () => {
+    const access = await bare({ client_id: audience, token_use: 'access', scope: 'aws.cognito.signin.user.admin' })
+    expect(await verifier.verify(access)).toEqual({ issuer, subject: sub })
+  })
+
+  it('rejects an access token for another client', async () => {
+    await expect(verifier.verify(await bare({ client_id: 'other-client', token_use: 'access' }))).rejects.toThrow(
+      'Invalid or missing token',
+    )
+  })
+
+  it('rejects a token with neither aud nor client_id', async () => {
+    await expect(verifier.verify(await bare({}))).rejects.toThrow('Invalid or missing token')
+  })
+
+  it('checks aud, not client_id, when the token has an aud', async () => {
+    await expect(verifier.verify(await bare({ aud: 'other', client_id: audience }))).rejects.toThrow(
+      'Invalid or missing token',
+    )
+  })
+})
