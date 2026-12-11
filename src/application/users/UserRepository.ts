@@ -1,6 +1,6 @@
 /** Port: persistence contract for users. */
 
-import type { Identity, UpdateUserInput, User } from './User.js'
+import type { Identity, UpdateUserInput, User } from '../../domain/users/User.js'
 
 export interface UserRepository {
   get(userId: string): Promise<User | null>

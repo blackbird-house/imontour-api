@@ -3,13 +3,8 @@
  * Infrastructure implements this; application and domain depend only on this interface.
  */
 
-import type { Cursor } from '../shared/Cursor.js'
-import type { Trip, TripInput, TripSummary } from './Trip.js'
-
-export type Page<T> = {
-  items: T[]
-  nextCursor: Cursor | null
-}
+import type { Cursor, Page } from '../shared/Page.js'
+import type { Trip, TripInput, TripSummary } from '../../domain/trips/Trip.js'
 
 export interface TripRepository {
   list(userId: string, opts: { limit: number; cursor?: Cursor }): Promise<Page<TripSummary>>

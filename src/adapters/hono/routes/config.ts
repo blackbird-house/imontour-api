@@ -1,5 +1,5 @@
 import { OpenAPIHono, type z } from '@hono/zod-openapi'
-import type { RemoteConfigPort } from '../../../domain/config/RemoteConfigPort.js'
+import type { RemoteConfigPort } from '../../../application/ports/RemoteConfigSource.js'
 import { getConfig, type remoteConfigSchema } from '../contract/config.js'
 
 function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {

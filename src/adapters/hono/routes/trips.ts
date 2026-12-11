@@ -5,9 +5,9 @@
 
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { badRequest, formatEtag, parseIfMatch } from '../http/errors.js'
-import { decodeCursor } from '../../../domain/shared/Cursor.js'
+import { decodeCursor } from '../../dynamo/cursor.js'
 import type { AuthVariables } from '../middleware/auth.js'
-import type { TripService } from '../../../domain/trips/TripService.js'
+import type { TripService } from '../../../application/trips/TripService.js'
 import { createTrip, deleteTrip, getTrip, listTrips, renameTrip, replaceTrip } from '../contract/trips.js'
 
 export type TripsApp = OpenAPIHono<{ Variables: AuthVariables }>

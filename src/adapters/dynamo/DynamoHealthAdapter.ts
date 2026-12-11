@@ -4,7 +4,7 @@
  */
 
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb'
-import type { HealthPort } from '../../domain/health/HealthPort.js'
+import type { HealthPort } from '../../application/ports/HealthCheck.js'
 import type { DynamoDb } from './client.js'
 
 export class DynamoHealthAdapter implements HealthPort {

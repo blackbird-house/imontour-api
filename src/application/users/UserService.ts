@@ -3,8 +3,8 @@
  * No HTTP, no AWS, no DynamoDB.
  */
 
-import { NotFoundError } from '../shared/errors.js'
-import type { Identity, UpdateUserInput, User } from './User.js'
+import { NotFoundError } from '../../domain/shared/errors.js'
+import type { Identity, UpdateUserInput, User } from '../../domain/users/User.js'
 import type { UserRepository } from './UserRepository.js'
 
 export type GetUserInput = { userId: string }

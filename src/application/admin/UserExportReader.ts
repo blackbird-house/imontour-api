@@ -3,8 +3,8 @@
  * Returns everything stored about a user, found by email.
  */
 
-import type { Device } from '../devices/Device.js'
-import type { Destination } from '../trips/Trip.js'
+import type { Device } from '../../domain/devices/Device.js'
+import type { Destination } from '../../domain/trips/Trip.js'
 
 export type UserExport = {
   user: {

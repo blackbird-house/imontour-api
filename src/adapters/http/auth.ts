@@ -12,7 +12,7 @@
 
 import type { IdentityVerifier } from '../../application/ports/IdentityVerifier.js'
 import { UnauthorizedError } from '../auth/JwtVerifier.js'
-import type { IdentityRepository } from '../../domain/users/IdentityRepository.js'
+import type { IdentityRepository } from '../../application/users/IdentityRepository.js'
 import type { Identity } from '../../domain/users/User.js'
 import type { AppEnv } from '../../env.js'
 import { header, jwtClaims, type HttpEvent, type JwtClaims } from './event.js'

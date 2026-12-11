@@ -9,7 +9,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { HttpApiError, payloadTooLarge } from '../http/errors.js'
 import { UnauthorizedError } from '../../auth/JwtVerifier.js'
-import type { ExportService } from '../../../domain/users/ExportService.js'
+import type { ExportService } from '../../../application/admin/UserExportReader.js'
 
 function sameSecret(given: string, expected: string): boolean {
   const digest = (v: string) => createHash('sha256').update(v).digest()

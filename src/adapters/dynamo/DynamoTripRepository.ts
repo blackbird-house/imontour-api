@@ -6,9 +6,10 @@
 import { randomUUID } from 'node:crypto'
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 import { StaleRevisionError, DuplicateTripError } from '../../domain/shared/errors.js'
-import { encodeCursor, decodeCursor, type Cursor } from '../../domain/shared/Cursor.js'
+import { encodeCursor, decodeCursor, type Cursor } from './cursor.js'
 import { summarize, type Destination, type Trip, type TripInput, type TripSummary } from '../../domain/trips/Trip.js'
-import type { Page, TripRepository } from '../../domain/trips/TripRepository.js'
+import type { Page } from '../../application/shared/Page.js'
+import type { TripRepository } from '../../application/trips/TripRepository.js'
 import { tableKeys, type DynamoDb } from './client.js'
 
 type TripItem = {

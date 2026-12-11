@@ -5,7 +5,7 @@
  */
 
 import { QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb'
-import type { ExportService, UserExport } from '../../domain/users/ExportService.js'
+import type { ExportService, UserExport } from '../../application/admin/UserExportReader.js'
 import type { Destination } from '../../domain/trips/Trip.js'
 import { tableKeys, type DynamoDb } from './client.js'
 import { toDevice } from './DynamoDeviceRepository.js'

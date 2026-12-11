@@ -6,7 +6,7 @@ import { BatchWriteItemCommand, type WriteRequest } from '@aws-sdk/client-dynamo
 import { GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 import { marshall } from '@aws-sdk/util-dynamodb'
 import type { Identity, UpdateUserInput, User } from '../../domain/users/User.js'
-import type { UserRepository } from '../../domain/users/UserRepository.js'
+import type { UserRepository } from '../../application/users/UserRepository.js'
 import { tableKeys, type DynamoDb } from './client.js'
 
 type UserItem = {

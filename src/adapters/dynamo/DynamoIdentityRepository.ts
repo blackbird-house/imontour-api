@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto'
 import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 import type { Identity } from '../../domain/users/User.js'
-import type { IdentityRepository } from '../../domain/users/IdentityRepository.js'
+import type { IdentityRepository } from '../../application/users/IdentityRepository.js'
 import { tableKeys, type DynamoDb } from './client.js'
 
 type IdentityItem = {

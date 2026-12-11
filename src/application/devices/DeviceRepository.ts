@@ -1,7 +1,7 @@
 /** Port: persistence contract for push notification devices. */
 
-import type { Device, DeviceInput } from './Device.js'
-import type { PushTarget } from './Push.js'
+import type { Device, DeviceInput } from '../../domain/devices/Device.js'
+import type { PushTarget } from '../../domain/devices/Push.js'
 
 export interface DeviceRepository {
   /**

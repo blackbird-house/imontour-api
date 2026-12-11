@@ -11,7 +11,7 @@
 
 import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 import { MAX_DEVICES_PER_USER, type Device, type DeviceInput } from '../../domain/devices/Device.js'
-import type { DeviceRepository } from '../../domain/devices/DeviceRepository.js'
+import type { DeviceRepository } from '../../application/devices/DeviceRepository.js'
 import type { PushTarget } from '../../domain/devices/Push.js'
 import { tableKeys, type DynamoDb } from './client.js'
 

@@ -4,7 +4,7 @@
 
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import type { AuthVariables } from '../middleware/auth.js'
-import type { UserService } from '../../../domain/users/UserService.js'
+import type { UserService } from '../../../application/users/UserService.js'
 import type { AppleRevoker } from '../../auth/AppleTokenRevoker.js'
 import type { IdentityProviderAdmin } from '../../../application/ports/IdentityProviderAdmin.js'
 import { deleteMe, getMe, updateMe } from '../contract/me.js'

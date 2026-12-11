@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import type { RemoteConfigPort } from '../../domain/config/RemoteConfigPort.js'
+import type { RemoteConfigPort } from '../../application/ports/RemoteConfigSource.js'
 
 export class FileRemoteConfigAdapter implements RemoteConfigPort {
   constructor(private readonly filePath: string) {}

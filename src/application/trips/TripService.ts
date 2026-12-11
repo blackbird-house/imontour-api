@@ -3,10 +3,10 @@
  * All business rules live here. No HTTP, no AWS, no DynamoDB.
  */
 
-import { NotFoundError, PreconditionRequiredError } from '../shared/errors.js'
-import type { Cursor } from '../shared/Cursor.js'
-import type { Trip, TripInput, TripSummary } from './Trip.js'
-import type { Page, TripRepository } from './TripRepository.js'
+import { NotFoundError, PreconditionRequiredError } from '../../domain/shared/errors.js'
+import type { Cursor, Page } from '../shared/Page.js'
+import type { Trip, TripInput, TripSummary } from '../../domain/trips/Trip.js'
+import type { TripRepository } from './TripRepository.js'
 
 export type ListTripsInput = { userId: string; limit: number; cursor?: Cursor }
 export type GetTripInput = { userId: string; tripId: string }

@@ -1,6 +1,6 @@
 /** Port: maps a provider identity (issuer + subject) to our own userId, creating on first sight. */
 
-import type { Identity } from './User.js'
+import type { Identity } from '../../domain/users/User.js'
 
 export interface IdentityRepository {
   /**
