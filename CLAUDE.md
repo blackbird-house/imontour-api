@@ -46,7 +46,7 @@ The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and fol
 
 - `serverless`: phases 0–2 merged (Postgres and Vercel removed, `template.yaml` as the deployment source). Phase 3: the routes run on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono is gone, and an architecture test enforces the layers (serverless/4.1–4.7, on `epic/serverless`). Left in Phase 3: newest-first trips and the email-lookup index, both deferred (they need a GSI, the owner decides). DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
 - `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9, also waits on `serverless/4`, the Lambda handlers), and session handling with the app team (10).
-- `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 (the reminder scheduler, retention, announcements) are specified.
+- `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 are decided for AWS in `docs/push/decisions.md` (`push/6`): an EventBridge Scheduler tick every 15 minutes, a reminder ledger in the table, 90-day retention by TTL, an admin announcement route, all $0. Next: `push/7` (its `template.yaml` and `bootstrap.yaml` changes need the owner) and `push/8`.
 - `chat`, `follow`: open questions answered to the app team (`docs/chat/decisions.md`, `docs/follow/decisions.md`). Their tasks still describe Postgres and need rewriting for DynamoDB before they start.
 
 ## Documentation discovery
