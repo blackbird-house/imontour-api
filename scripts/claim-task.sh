@@ -32,6 +32,15 @@ claims_dir() {
 }
 
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+# Tags and ids become folder names under the claims root: allow only safe characters, so a value
+# such as ../x or a/b can never point a claim (or release --force's rm -rf) outside it.
+check_names() {
+    local n
+    for n in "$@"; do
+        [[ "$n" =~ ^[A-Za-z0-9._-]+$ && "$n" != "." && "$n" != ".." ]] ||
+            { echo "claim-task: bad tag or id '$n' (use letters, digits, '.', '_' and '-')" >&2; exit 2; }
+    done
+}
 
 field() { sed -n "s/^$1=//p" "$2/info" 2>/dev/null | head -1; }
 human() {
@@ -117,6 +126,8 @@ self_test() {
         if [[ $got -ne $want ]]; then echo "FAIL: $what (exit $got, wanted $want)"; fails=$((fails + 1)); else echo "ok:   $what"; fi
     }
     expect 0 "a free task can be claimed" "$me" claim t 1 --owner alice
+    expect 2 "a tag with a path in it is a usage error" "$me" claim ../t 1 --owner alice
+    expect 2 "an id with a slash is a usage error" "$me" release t a/b --owner alice --force
     expect 1 "a held task is refused to another owner" "$me" claim t 1 --owner bob
     expect 0 "the holder may claim again" "$me" claim t 1 --owner alice
     expect 0 "a different task is independent" "$me" claim t 2 --owner bob
@@ -149,9 +160,9 @@ parse_opts() { # parse_opts <args...>; sets owner, branch, force
 }
 
 case "${1:-}" in
-    claim)   [[ $# -ge 3 ]] || usage; parse_opts "${@:4}"; cmd_claim "$2" "$3" "$owner" "$branch" ;;
-    release) [[ $# -ge 3 ]] || usage; parse_opts "${@:4}"; cmd_release "$2" "$3" "$owner" "$force" ;;
-    check)   [[ $# -ge 3 ]] || usage; parse_opts "${@:4}"; cmd_check "$2" "$3" "$owner" ;;
+    claim)   [[ $# -ge 3 ]] || usage; check_names "$2" "$3"; parse_opts "${@:4}"; cmd_claim "$2" "$3" "$owner" "$branch" ;;
+    release) [[ $# -ge 3 ]] || usage; check_names "$2" "$3"; parse_opts "${@:4}"; cmd_release "$2" "$3" "$owner" "$force" ;;
+    check)   [[ $# -ge 3 ]] || usage; check_names "$2" "$3"; parse_opts "${@:4}"; cmd_check "$2" "$3" "$owner" ;;
     list)    cmd_list ;;
     --self-test) self_test ;;
     *) usage ;;
