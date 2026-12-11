@@ -3,8 +3,8 @@
  * Tokens are `test:<subject>`; anything else is a 401.
  */
 import { randomUUID } from 'node:crypto'
-import { createApp, type AppDeps } from '../../src/application/App.js'
-import type { PushDeps } from '../../src/application/routes/devices.js'
+import { createApp, type AppDeps } from '../../src/adapters/hono/App.js'
+import type { PushDeps } from '../../src/adapters/hono/routes/devices.js'
 import type { IdentityProviderAdmin } from '../../src/application/ports/IdentityProviderAdmin.js'
 import { UnauthorizedError } from '../../src/adapters/auth/JwtVerifier.js'
 import { MAX_DEVICES_PER_USER, type Device, type DeviceInput } from '../../src/domain/devices/Device.js'

@@ -18,11 +18,11 @@ import { DynamoTripRepository } from '../src/adapters/dynamo/DynamoTripRepositor
 import { DynamoIdentityRepository } from '../src/adapters/dynamo/DynamoIdentityRepository.js'
 import { TripService } from '../src/domain/trips/TripService.js'
 import { JwtVerifier } from '../src/adapters/auth/JwtVerifier.js'
-import { bearerAuthMiddleware, type AuthVariables } from '../src/application/middleware/auth.js'
-import { registerTripRoutes } from '../src/application/routes/trips.js'
-import { errorHandler, payloadTooLarge } from '../src/application/http/errors.js'
-import { validationHook } from '../src/application/http/validation.js'
-import { MAX_BODY_BYTES } from '../src/application/App.js'
+import { bearerAuthMiddleware, type AuthVariables } from '../src/adapters/hono/middleware/auth.js'
+import { registerTripRoutes } from '../src/adapters/hono/routes/trips.js'
+import { errorHandler, payloadTooLarge } from '../src/adapters/hono/http/errors.js'
+import { validationHook } from '../src/adapters/hono/http/validation.js'
+import { MAX_BODY_BYTES } from '../src/adapters/hono/App.js'
 
 function buildApp() {
   const config = loadConfig(process.env)

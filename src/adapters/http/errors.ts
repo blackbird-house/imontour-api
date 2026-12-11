@@ -1,6 +1,6 @@
 /**
  * HTTP errors and the mapping from thrown errors to responses.
- * The JSON bodies match the Hono app's `errorHandler` (src/application/http/errors.ts) exactly:
+ * The JSON bodies match the Hono app's `errorHandler` (src/adapters/hono/http/errors.ts) exactly:
  * `{ ...extra, error: { code, message } }`.
  */
 

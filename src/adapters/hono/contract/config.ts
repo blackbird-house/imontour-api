@@ -2,7 +2,7 @@
 // The text here is what openapi.yaml publishes; keep it in step with the handlers.
 
 import { createRoute, z } from '@hono/zod-openapi'
-import { errorSchema } from '../../schemas/trip.js'
+import { errorSchema } from '../../../schemas/trip.js'
 
 /** Loose by design: the server never validates the document, clients fail open. */
 export const remoteConfigSchema = z

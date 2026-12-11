@@ -3,9 +3,9 @@
  */
 
 import type { OpenAPIHono } from '@hono/zod-openapi'
-import { NotFoundError } from '../../domain/shared/errors.js'
-import type { DeviceRepository } from '../../domain/devices/DeviceRepository.js'
-import type { PushSender } from '../../domain/devices/Push.js'
+import { NotFoundError } from '../../../domain/shared/errors.js'
+import type { DeviceRepository } from '../../../domain/devices/DeviceRepository.js'
+import type { PushSender } from '../../../domain/devices/Push.js'
 import { badGateway, conflict, pushUnavailable, unprocessable } from '../http/errors.js'
 import type { AuthVariables } from '../middleware/auth.js'
 import { deleteDevice, putDevice, testDevicePush } from '../contract/devices.js'

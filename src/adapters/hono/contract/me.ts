@@ -2,8 +2,8 @@
 // The text here is what openapi.yaml publishes; keep it in step with the handlers.
 
 import { createRoute, z } from '@hono/zod-openapi'
-import { errorSchema } from '../../schemas/trip.js'
-import { updateUserSchema, userSchema } from '../../schemas/user.js'
+import { errorSchema } from '../../../schemas/trip.js'
+import { updateUserSchema, userSchema } from '../../../schemas/user.js'
 
 export const errorResponse = (description: string) => ({
   description,

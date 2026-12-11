@@ -1,7 +1,7 @@
 import type { ValidationTargets } from 'hono'
 import type { ZodError } from 'zod'
 import { badRequest } from './errors.js'
-import { NotFoundError } from '../../domain/shared/errors.js'
+import { NotFoundError } from '../../../domain/shared/errors.js'
 
 export type ValidationResult = { target: keyof ValidationTargets } & (
   { success: true } | { success: false; error: ZodError }

@@ -1,7 +1,7 @@
 // OpenAPI contract for the device routes: schemas and route definitions only, no handlers.
 import { createRoute, z } from '@hono/zod-openapi'
-import { deviceInputSchema, deviceSchema, installIdParamSchema } from '../../schemas/device.js'
-import { errorSchema } from '../../schemas/trip.js'
+import { deviceInputSchema, deviceSchema, installIdParamSchema } from '../../../schemas/device.js'
+import { errorSchema } from '../../../schemas/trip.js'
 
 const errorResponse = (description: string) => ({
   description,

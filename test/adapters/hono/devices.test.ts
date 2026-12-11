@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createApp, MAX_BODY_BYTES } from '../../src/application/App.js'
-import type { PushDeps } from '../../src/application/routes/devices.js'
-import { createMemoryApp, TEST_PUSH_TOPIC, TEST_PUSH_TOPIC_STAGING } from '../helpers/memoryApp.js'
+import { createApp, MAX_BODY_BYTES } from '../../../src/adapters/hono/App.js'
+import type { PushDeps } from '../../../src/adapters/hono/routes/devices.js'
+import { createMemoryApp, TEST_PUSH_TOPIC, TEST_PUSH_TOPIC_STAGING } from '../../helpers/memoryApp.js'
 
 type Json = Record<string, unknown>
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_BODY_BYTES } from '../../src/application/App.js'
-import { createMemoryApp } from '../helpers/memoryApp.js'
+import { MAX_BODY_BYTES } from '../../../src/adapters/hono/App.js'
+import { createMemoryApp } from '../../helpers/memoryApp.js'
 
 describe('app-wide handlers', () => {
   it('answers an unknown route with the JSON 404 error', async () => {

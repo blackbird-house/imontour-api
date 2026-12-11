@@ -5,9 +5,9 @@
  */
 
 import type { MiddlewareHandler } from 'hono'
-import { UnauthorizedError } from '../../adapters/auth/JwtVerifier.js'
-import type { IdentityVerifier } from '../ports/IdentityVerifier.js'
-import type { IdentityRepository } from '../../domain/users/IdentityRepository.js'
+import { UnauthorizedError } from '../../auth/JwtVerifier.js'
+import type { IdentityVerifier } from '../../../application/ports/IdentityVerifier.js'
+import type { IdentityRepository } from '../../../domain/users/IdentityRepository.js'
 
 export type AuthVariables = { userId: string }
 

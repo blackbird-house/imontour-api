@@ -1,5 +1,5 @@
 import { OpenAPIHono } from '@hono/zod-openapi'
-import type { HealthPort } from '../../domain/health/HealthPort.js'
+import type { HealthPort } from '../../../domain/health/HealthPort.js'
 import { getHealth } from '../contract/health.js'
 
 const HEALTH_TIMEOUT_MS = 3000

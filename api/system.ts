@@ -13,10 +13,10 @@ import { loadConfig } from '../src/env.js'
 import { createDynamoClient } from '../src/adapters/dynamo/client.js'
 import { DynamoHealthAdapter } from '../src/adapters/dynamo/DynamoHealthAdapter.js'
 import { FileRemoteConfigAdapter } from '../src/adapters/config/FileRemoteConfigAdapter.js'
-import { healthRoute } from '../src/application/routes/health.js'
-import { configRoute } from '../src/application/routes/config.js'
-import { errorHandler } from '../src/application/http/errors.js'
-import { validationHook } from '../src/application/http/validation.js'
+import { healthRoute } from '../src/adapters/hono/routes/health.js'
+import { configRoute } from '../src/adapters/hono/routes/config.js'
+import { errorHandler } from '../src/adapters/hono/http/errors.js'
+import { validationHook } from '../src/adapters/hono/http/validation.js'
 
 function buildApp() {
   const config = loadConfig(process.env)

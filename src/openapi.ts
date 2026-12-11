@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { createApp } from './application/App.js'
+import { createApp } from './adapters/hono/App.js'
 import { stringify } from 'yaml'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
