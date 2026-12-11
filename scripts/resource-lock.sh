@@ -13,8 +13,9 @@
 #                                          or a kill); exits with the command's exit code
 #   resource-lock.sh --self-test                prove it works, with a temporary lock path
 #
-# The lock is the directory /private/tmp/<RESOURCE_LOCK_NAME>.lock (`mkdir` is atomic, so two sessions
-# can never both take it). `owner` inside it reads `<tag>/<id> pid=<pid> <epoch seconds>`.
+# The lock is the directory ~/.cache/resource-locks/<RESOURCE_LOCK_NAME>.lock, in a folder only you
+# can write (`mkdir` is atomic, so two sessions can never both take it). A lock path that is a
+# symlink or owned by someone else is refused. `owner` inside it reads `<tag>/<id> pid=<pid> <epoch seconds>`.
 # --pid is the process whose life the lock follows (default: the caller's shell, $PPID; `run`
 # uses its own pid). A bare acquire/release is only safe from one long-lived shell or with an
 # explicit long-lived --pid; from separate short-lived tool calls use `run --`. Waiting retries every 60 seconds and runs `scripts/autopilot.sh check` on each
@@ -35,7 +36,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Named after the main clone (not the worktree), so every worktree of one repo shares one lock.
 common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
 if [[ -n "$common_dir" ]]; then repo_name="$(basename "$(dirname "$common_dir")")"; else repo_name="$(basename "$PWD")"; fi
-LOCK="${RESOURCE_LOCK_DIR:-/private/tmp/${RESOURCE_LOCK_NAME:-$repo_name-shared}.lock}"
+# A per-user folder, not the shared /tmp: nobody else can plant or swap the lock there.
+lock_root="${RESOURCE_LOCK_ROOT:-$HOME/.cache/resource-locks}"
+LOCK="${RESOURCE_LOCK_DIR:-$lock_root/${RESOURCE_LOCK_NAME:-$repo_name-shared}.lock}"
+if [[ -z "${RESOURCE_LOCK_DIR:-}" ]]; then mkdir -p "$lock_root" 2> /dev/null && chmod 700 "$lock_root" 2> /dev/null; fi
+if [[ -L "$LOCK" ]] || { [[ -e "$LOCK" ]] && [[ ! -O "$LOCK" ]]; }; then
+    echo "resource-lock: $LOCK is a symlink or not owned by $(id -un); refusing to use it" >&2
+    exit 2
+fi
 POLL="${RESOURCE_LOCK_POLL:-60}"
 AUTOPILOT="${RESOURCE_LOCK_AUTOPILOT:-$here/autopilot.sh}"
 default_wait_limit=$((90 * 60))
@@ -365,6 +373,11 @@ cmd_self_test() {
     check "run without a command is a usage error (2)" "[[ $rc -eq 2 ]]"
     "$me" acquire --owner 'two words' 2> /dev/null; rc=$?
     check "an owner with spaces is a usage error (2)" "[[ $rc -eq 2 ]]"
+    # A lock path that is a symlink (someone planting a lock) is refused, never followed.
+    rm -rf "$RESOURCE_LOCK_DIR"; mkdir "$TEST_TMP/elsewhere"; ln -s "$TEST_TMP/elsewhere" "$RESOURCE_LOCK_DIR"
+    "$me" acquire --owner test/9 --wait-limit 1 > /dev/null 2>&1; rc=$?
+    check "a symlinked lock path is refused (2)" "[[ $rc -eq 2 && ! -e '$TEST_TMP/elsewhere/owner' ]]"
+    rm -f "$RESOURCE_LOCK_DIR"
 
     ((fail == 0)) && echo "self-test passed" || { echo "self-test FAILED"; exit 1; }
 }
