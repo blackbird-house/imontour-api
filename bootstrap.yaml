@@ -136,7 +136,11 @@ Resources:
                 Action: 'dynamodb:*'
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ResourcePrefix}-*'
-              - Sid: ApiGateway
+              # HTTP APIs only (AWS::Serverless::HttpApi lives under /apis). No
+              # REST APIs, custom domains, VPC links, API keys or the
+              # account-level settings. Each environment is its own project
+              # (AWS account), so the only HTTP APIs here are this app's.
+              - Sid: HttpApis
                 Effect: Allow
                 Action:
                   - apigateway:GET
@@ -144,20 +148,93 @@ Resources:
                   - apigateway:PUT
                   - apigateway:PATCH
                   - apigateway:DELETE
-                  - apigateway:TagResource
-                  - apigateway:UntagResource
-                Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/*'
-              - Sid: CognitoCreatePool
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*'
+              # Belt and braces: never touch account settings or custom domains,
+              # even if the allow above is widened later.
+              - Sid: DenyApiGatewayAccountAndDomains
+                Effect: Deny
+                Action: 'apigateway:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/account'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*'
+              # A user pool can only be created carrying the tag app=<ResourcePrefix>
+              # (UserPoolTags in template.yaml), and only pools carrying that tag
+              # can be managed. Management actions only: no Admin* user-data calls.
+              - Sid: CognitoCreateTaggedPool
                 Effect: Allow
                 Action: cognito-idp:CreateUserPool
                 Resource: '*'
                 Condition:
                   StringEquals:
                     aws:RequestedRegion: !Ref AWS::Region
-              - Sid: CognitoPools
+                    aws:RequestTag/app: !Ref ResourcePrefix
+              - Sid: CognitoManageTaggedPools
                 Effect: Allow
-                Action: 'cognito-idp:*'
+                Action:
+                  - cognito-idp:DescribeUserPool
+                  - cognito-idp:UpdateUserPool
+                  - cognito-idp:DeleteUserPool
+                  - cognito-idp:CreateUserPoolClient
+                  - cognito-idp:DescribeUserPoolClient
+                  - cognito-idp:UpdateUserPoolClient
+                  - cognito-idp:DeleteUserPoolClient
+                  - cognito-idp:ListUserPoolClients
+                  - cognito-idp:CreateUserPoolDomain
+                  - cognito-idp:UpdateUserPoolDomain
+                  - cognito-idp:DeleteUserPoolDomain
+                  - cognito-idp:GetUserPoolMfaConfig
+                  - cognito-idp:SetUserPoolMfaConfig
+                  - cognito-idp:AddCustomAttributes
+                  - cognito-idp:CreateGroup
+                  - cognito-idp:GetGroup
+                  - cognito-idp:UpdateGroup
+                  - cognito-idp:DeleteGroup
+                  - cognito-idp:CreateIdentityProvider
+                  - cognito-idp:DescribeIdentityProvider
+                  - cognito-idp:UpdateIdentityProvider
+                  - cognito-idp:DeleteIdentityProvider
+                  - cognito-idp:CreateResourceServer
+                  - cognito-idp:DescribeResourceServer
+                  - cognito-idp:UpdateResourceServer
+                  - cognito-idp:DeleteResourceServer
+                  - cognito-idp:GetUICustomization
+                  - cognito-idp:SetUICustomization
+                  - cognito-idp:GetLogDeliveryConfiguration
+                  - cognito-idp:SetLogDeliveryConfiguration
+                  - cognito-idp:TagResource
+                  - cognito-idp:UntagResource
+                  - cognito-idp:ListTagsForResource
                 Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/app: !Ref ResourcePrefix
+              # Takes a domain name, not a pool, so it cannot be tag-scoped. Read only.
+              - Sid: CognitoReadDomains
+                Effect: Allow
+                Action: cognito-idp:DescribeUserPoolDomain
+                Resource: '*'
+              # The app tag is what scopes the two statements above: it may not
+              # be removed or changed.
+              - Sid: KeepCognitoAppTag
+                Effect: Deny
+                Action: cognito-idp:UntagResource
+                Resource: '*'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:TagKeys: app
+              - Sid: NoForeignCognitoAppTag
+                Effect: Deny
+                Action: cognito-idp:TagResource
+                Resource: '*'
+                Condition:
+                  'Null':
+                    aws:RequestTag/app: 'false'
+                  StringNotEquals:
+                    aws:RequestTag/app: !Ref ResourcePrefix
               - Sid: Logs
                 Effect: Allow
                 Action: 'logs:*'
@@ -299,3 +376,6 @@ Outputs:
   ArtifactsBucketName:
     Description: s3_bucket for samconfig.toml (replaces resolve_s3)
     Value: !Ref ArtifactsBucket
+  RequiredUserPoolTag:
+    Description: Tag every Cognito user pool in template.yaml with this (UserPoolTags), or the deploy is denied
+    Value: !Sub 'app=${ResourcePrefix}'

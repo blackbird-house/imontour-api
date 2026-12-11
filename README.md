@@ -272,7 +272,15 @@ aws cloudformation describe-stacks --stack-name imontour-bootstrap --region eu-n
 
 CloudFormation runs this stack as `imontour-bootstrap-cfn`, a service role created by hand because it must exist before the stack. It can only manage the GitHub OIDC provider, the two roles above, the boundary policy and `imontour-bootstrap-*` buckets. It is needed because the organization's sign-in sessions cannot be forwarded to CloudFormation ("security token included in the request is invalid").
 
-People sign in through IAM Identity Center (`aws configure sso`, profile `imontour`), never IAM users.
+People sign in with `aws login`, one profile per project: `imontour-dev`, `imontour-staging`, `imontour-prod` (the daily team-member identity), never IAM users. Account IDs and how to sign in again are in [docs/aws-account-setup.md](docs/aws-account-setup.md).
+
+**Guardrails per project** (run once per project, before anything else is deployed there; safe to re-run):
+
+```sh
+scripts/aws-guardrails.sh <dev|staging|prod> <alert-email>
+```
+
+It creates the CloudFormation service role `imontour-guardrails-cfn`, the stack `imontour-<env>-guardrails` ([`infra/aws/guardrails.yaml`](infra/aws/guardrails.yaml): an SNS email topic and CloudWatch alarms, prod 6 and dev/staging 2 each, so 10 free alarms in total) and the budget `imontour-<env> spend before credits` (emails when the month's cost before credits passes $0.01 or is forecast to pass $1). Confirm the SNS subscription email once per project.
 
 ## Deploying
 
