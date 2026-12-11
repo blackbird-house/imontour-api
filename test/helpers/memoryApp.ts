@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { createApp, type AppDeps } from '../../src/application/App.js'
 import type { PushDeps } from '../../src/application/routes/devices.js'
+import type { IdentityProviderAdmin } from '../../src/auth/IdentityProviderAdmin.js'
 import { UnauthorizedError } from '../../src/auth/JwtVerifier.js'
 import { MAX_DEVICES_PER_USER, type Device, type DeviceInput } from '../../src/domain/devices/Device.js'
 import type { DeviceRepository } from '../../src/domain/devices/DeviceRepository.js'
@@ -15,7 +16,7 @@ import { UserService } from '../../src/domain/users/UserService.js'
 
 export const TEST_PUSH_TOPIC = 'com.test.imontour'
 export const TEST_PUSH_TOPIC_STAGING = 'com.test.imontour.staging'
-const ISSUER = 'test'
+const DEFAULT_ISSUER = 'test'
 
 type StoredDevice = Device & { userId: string; installId: string }
 
@@ -56,7 +57,15 @@ export class MemoryDeviceRepository implements DeviceRepository {
 
 export type MemoryRequestInit = RequestInit & { as?: string; json?: unknown }
 
-export function createMemoryApp() {
+export type MemoryAppOptions = {
+  /** The issuer the fake verifier puts on every identity (default `test`). */
+  issuer?: string
+  /** Provider-side cleanup on account deletion (default: does nothing). */
+  identityAdmin?: IdentityProviderAdmin
+}
+
+export function createMemoryApp(options: MemoryAppOptions = {}) {
+  const ISSUER = options.issuer ?? DEFAULT_ISSUER
   const users = new Map<string, User>()
   const identities = new Map<string, string>() // subject → userId
   const devices = new MemoryDeviceRepository()
@@ -123,7 +132,7 @@ export function createMemoryApp() {
         return id
       },
     },
-    identityAdmin: { async deleteIdentity() {} },
+    identityAdmin: options.identityAdmin ?? { async deleteIdentity() {} },
     appleRevoker: { async revoke() {} },
     health: unused,
     remoteConfig: unused,

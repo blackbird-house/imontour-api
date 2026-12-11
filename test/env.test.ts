@@ -104,4 +104,16 @@ describe('loadConfig', () => {
     expect(c.apple).toBeUndefined()
     expect(c.auth.jwtSecret).toBeUndefined()
   })
+
+  it('reads the user pool whose users DELETE /v1/me deletes', () => {
+    expect(loadConfig(base).userPoolId).toBeUndefined()
+    expect(loadConfig({ ...base, USER_POOL_ID: 'eu-north-1_AbC123' }).userPoolId).toBe('eu-north-1_AbC123')
+    expect(loadConfig({ ...base, USER_POOL_ID: '' }).userPoolId).toBeUndefined()
+  })
+
+  it('rejects a USER_POOL_ID that is not a pool id', () => {
+    expect(() => loadConfig({ ...base, USER_POOL_ID: 'arn:aws:cognito-idp:eu-north-1:1:userpool/x' })).toThrow(
+      /USER_POOL_ID/,
+    )
+  })
 })
