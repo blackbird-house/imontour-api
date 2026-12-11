@@ -13,10 +13,10 @@ import {
   ProviderTokenVerifier,
   parseUsername,
   type ProviderIdentity,
-} from '../auth/ProviderTokenVerifier.js'
-import type { UsedTokenStore } from '../auth/UsedTokenStore.js'
-import { createDynamoClient } from '../infrastructure/dynamo/client.js'
-import { DynamoUsedTokenStore } from '../infrastructure/dynamo/DynamoUsedTokenStore.js'
+} from '../adapters/auth/ProviderTokenVerifier.js'
+import type { UsedTokenStore } from '../application/ports/UsedTokenStore.js'
+import { createDynamoClient } from '../adapters/dynamo/client.js'
+import { DynamoUsedTokenStore } from '../adapters/dynamo/DynamoUsedTokenStore.js'
 
 /** The fields of the Cognito trigger events this handler reads and writes. */
 export type CognitoTriggerEvent = {

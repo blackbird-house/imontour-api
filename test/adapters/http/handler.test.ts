@@ -4,7 +4,8 @@ import { MAX_BODY_BYTES, parseJsonBody } from '../../../src/adapters/http/body.j
 import { header } from '../../../src/adapters/http/event.js'
 import { defineRoutes } from '../../../src/adapters/http/handler.js'
 import { json, noContent } from '../../../src/adapters/http/response.js'
-import { NotFoundError, StaleRevisionError } from '../../../src/domain/shared/errors.js'
+import { NotFoundError } from '../../../src/domain/shared/errors.js'
+import { StaleRevisionError } from '../../../src/domain/trips/errors.js'
 import { fakeEvent, jsonEvent, parseBody } from './fixtures.js'
 
 afterEach(() => vi.restoreAllMocks())

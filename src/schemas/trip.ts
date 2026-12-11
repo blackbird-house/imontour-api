@@ -1,7 +1,9 @@
 import { z } from '@hono/zod-openapi'
+import { CURRENT_SCHEMA_VERSION, MAX_DESTINATIONS } from '../domain/trips/Trip.js'
 
-export const CURRENT_SCHEMA_VERSION = 1
-export const MAX_DESTINATIONS = 200
+// The limits are domain rules (domain/trips/Trip.ts); these schemas repeat them at the HTTP edge so a bad
+// document is a 422 naming the field, and so they are published in openapi.yaml.
+export { CURRENT_SCHEMA_VERSION, MAX_DESTINATIONS }
 
 function isRealDay(value: string): boolean {
   const [y, m, d] = value.split('-').map(Number) as [number, number, number]

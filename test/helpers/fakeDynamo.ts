@@ -13,7 +13,7 @@
 import { BatchWriteItemCommand } from '@aws-sdk/client-dynamodb'
 import { GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
-import type { DynamoDb } from '../../src/infrastructure/dynamo/client.js'
+import type { DynamoDb } from '../../src/adapters/dynamo/client.js'
 
 type Item = Record<string, unknown> & { pk: string; sk: string }
 type Key = { pk: string; sk: string }

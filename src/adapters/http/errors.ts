@@ -1,17 +1,19 @@
 /**
  * HTTP errors and the mapping from thrown errors to responses.
- * The JSON bodies match the Hono app's `errorHandler` (src/application/http/errors.ts) exactly:
+ * The JSON bodies match the Hono app's `errorHandler` (src/adapters/hono/http/errors.ts) exactly:
  * `{ ...extra, error: { code, message } }`.
  */
 
 import { ZodError } from 'zod'
-import { ServiceUnavailableError, UnauthorizedError } from '../../auth/JwtVerifier.js'
+import { ServiceUnavailableError, UnauthorizedError } from '../../application/ports/IdentityVerifier.js'
+import { InvalidCursorError } from '../../application/shared/Page.js'
+import { NotFoundError } from '../../domain/shared/errors.js'
 import {
   DuplicateTripError,
-  NotFoundError,
-  PreconditionRequiredError,
+  InvalidTripError,
+  RevisionRequiredError,
   StaleRevisionError,
-} from '../../domain/shared/errors.js'
+} from '../../domain/trips/errors.js'
 import { json, type HttpResponse } from './response.js'
 
 export class HttpError extends Error {
@@ -50,8 +52,8 @@ export function toErrorResponse(err: unknown, requestId: string): HttpResponse {
     return json(err.status, { ...err.extra, ...errorBody(err.code, err.message) })
   }
 
-  if (err instanceof UnauthorizedError) return json(401, errorBody(err.code, err.message))
-  if (err instanceof ServiceUnavailableError) return json(503, errorBody(err.code, err.message))
+  if (err instanceof UnauthorizedError) return json(401, errorBody('unauthorized', err.message))
+  if (err instanceof ServiceUnavailableError) return json(503, errorBody('service_unavailable', err.message))
 
   if (err instanceof NotFoundError) return notFoundResponse()
   if (err instanceof DuplicateTripError) {
@@ -63,7 +65,11 @@ export function toErrorResponse(err: unknown, requestId: string): HttpResponse {
       currentRevision: err.currentRevision,
     })
   }
-  if (err instanceof PreconditionRequiredError) return json(428, errorBody('precondition_required', err.message))
+  if (err instanceof RevisionRequiredError) {
+    return json(428, errorBody('precondition_required', 'If-Match header is required'))
+  }
+  if (err instanceof InvalidTripError) return json(422, errorBody('unprocessable', err.message))
+  if (err instanceof InvalidCursorError) return json(400, errorBody('bad_request', 'cursor: invalid cursor'))
 
   if (err instanceof ZodError) return json(422, errorBody('unprocessable', describeZodError(err, 'body')))
 

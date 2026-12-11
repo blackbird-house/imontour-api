@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { createApp } from './application/App.js'
+import { createApp } from './adapters/hono/App.js'
 import { stringify } from 'yaml'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
@@ -20,13 +20,11 @@ export function buildOpenApiDocument(): object {
   const deps = new Proxy({}, { get: () => unused }) as never
   // adminApiKey only switches the admin routes on; they are not part of the published document.
   const app = createApp({
-    tripService: deps,
-    userService: deps,
-    exportService: deps,
+    trips: deps,
+    users: deps,
+    exportUserData: deps,
     verifier: deps,
     identityRepo: deps,
-    identityAdmin: deps,
-    appleRevoker: deps,
     health: deps,
     remoteConfig: deps,
     devices: deps,

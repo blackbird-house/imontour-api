@@ -156,7 +156,7 @@ Sign-in is **native Apple or Google only** (no email and password), through Cogn
 
 A failed check comes back from Cognito as `Sign-in failed`, on purpose without detail; the reason is in the `imontour-<env>-auth-triggers` logs. The same Apple or Google account always lands in the same account; the other provider creates a separate one (no linking, backlog 32).
 
-How it is enforced (`src/handlers/authTriggers.ts`, `src/auth/ProviderTokenVerifier.ts`): the pre sign-up trigger creates a user only for the owner of the token whose `sub` is in the username, auto-confirms it, and marks the email verified only when the provider says so and it equals the token's email. The challenge accepts a fresh token for the same account, **once**: the first sign-in with a token records the SHA-256 of its decoded signature bytes in the table (not of the token text, which can be re-spelled and still verify) (`USEDTOKEN#<hash>`, removed by DynamoDB TTL after 15 minutes), and the same token is refused after that, so a leaked token can't be replayed. Sign-up does not use the token up. If the table can't be written, sign-in fails rather than skipping the check. Tokens must be RS256, from Apple's or Google's issuer, for one of the stage's allowed audiences, unexpired and issued at most 10 minutes ago (60 s clock tolerance). Cognito sends no email. The app client may write only `email` (needed to send it at sign-up), never `email_verified`: an email changed later through Cognito arrives unverified, and the API ignores unverified emails.
+How it is enforced (`src/handlers/authTriggers.ts`, `src/adapters/auth/ProviderTokenVerifier.ts`): the pre sign-up trigger creates a user only for the owner of the token whose `sub` is in the username, auto-confirms it, and marks the email verified only when the provider says so and it equals the token's email. The challenge accepts a fresh token for the same account, **once**: the first sign-in with a token records the SHA-256 of its decoded signature bytes in the table (not of the token text, which can be re-spelled and still verify) (`USEDTOKEN#<hash>`, removed by DynamoDB TTL after 15 minutes), and the same token is refused after that, so a leaked token can't be replayed. Sign-up does not use the token up. If the table can't be written, sign-in fails rather than skipping the check. Tokens must be RS256, from Apple's or Google's issuer, for one of the stage's allowed audiences, unexpired and issued at most 10 minutes ago (60 s clock tolerance). Cognito sends no email. The app client may write only `email` (needed to send it at sign-up), never `email_verified`: an email changed later through Cognito arrives unverified, and the API ignores unverified emails.
 
 Allowed audiences are template parameters, set per environment in `samconfig.toml` (not secrets): `AppleAudiences` (the app's bundle IDs) and `GoogleAudiences` (the Google iOS OAuth client IDs), comma-separated. `GoogleAudiences` must be the `aud` the app's Google tokens actually carry: the iOS client ID, unless the app sets a `serverClientID` in GoogleSignIn, in which case it is that web client ID. Empty turns that provider off.
 
@@ -222,13 +222,13 @@ Bearer token -> verifier -> { issuer, subject, email? }
 - **Provisioning is automatic.** The first authenticated request for an unknown `(issuer, subject)` creates the user (and copies the token's verified `email`, if any). It is safe under concurrent first requests: one user is created, the others pick it up. Each identity has an owner item (`IDENTITY#<issuer>#<subject>` / `OWNER`, holding the user id); the first request writes it together with the user's profile and identity items in one DynamoDB transaction, on the condition that it does not exist yet. A request that loses the race has its whole transaction cancelled (none of its items is written) and returns the winner's user id. Lookups are one strongly consistent `GetItem` on that key, so a user just created is found at once.
 - Only `iss`, `sub` and optionally `email` are read from the token, never provider-specific claims, so both sign-in methods on the user pool (Apple, Google) need no code here. The email is kept only when `email_verified` is `true` (or the string `"true"`, as Sign in with Apple sends it), so an unverified address never lands on an account or matches an admin export. Users cannot write `email_verified` on the user pool, so an email changed through Cognito arrives unverified and is ignored. The subject is opaque (1-255 characters).
 - Accounts are **never linked by email** (an unverified email would allow account takeover). Linking a second identity to a user is a future, explicit action.
-- Storage: one DynamoDB table holds users, identities (in the user's partition, plus the owner item above keyed by `(issuer, subject)`), trips and devices; see `src/infrastructure/dynamo/`. No code reads the `GSI1` index any more.
+- Storage: one DynamoDB table holds users, identities (in the user's partition, plus the owner item above keyed by `(issuer, subject)`), trips and devices; see `src/adapters/dynamo/`. No code reads the `GSI1` index any more.
 
 ### Profile endpoints
 
 - `GET /v1/me`: the profile (`id`, `displayName`, `email`, `locale`, `createdAt`, `updatedAt`).
 - `PATCH /v1/me`: change `displayName` (max 100 characters) and/or `locale` (a BCP 47 tag such as `en-GB`). Absent fields are unchanged, `null` clears, at least one field is required (422 otherwise). `id` and `email` cannot be changed.
-- `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips, identities and devices go with it, and so do the identity owner items, so signing in again creates a new user (204). Required by Apple for apps with Sign in with Apple. Afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (`CognitoIdentityProviderAdmin` deletes the user-pool user, found by `sub` with `ListUsers` so it does not count as monthly activity; `createIdentityProviderAdmin` builds it from `USER_POOL_ID`, and without it, as in local runs, nothing is deleted there. `api/users.ts` wires it today; the SAM users function, `src/handlers/users.ts`, does the same once Phase 3 writes it). Provider cleanup is best effort: a failure is logged and the request still answers 204.
+- `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips, identities and devices go with it, and so do the identity owner items, so signing in again creates a new user (204). Required by Apple for apps with Sign in with Apple. The `DeleteAccount` use case deletes the data first; afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (`CognitoIdentityProviderAdmin` deletes the user-pool user, found by `sub` with `ListUsers` so it does not count as monthly activity; `createIdentityProviderAdmin` builds it from `USER_POOL_ID`, and without it, as in local runs, nothing is deleted there. `api/users.ts` wires it today; the SAM users function, `src/handlers/users.ts`, does the same once Phase 3 writes it). Provider cleanup is best effort: a failure is logged and the request still answers 204.
 
 A token that is still valid after deletion (it lives until `exp`) provisions a fresh, empty account on the next request, so `GET` and `PATCH /v1/me` do not answer 404 for it; 404 only appears in a race with a concurrent delete. Repeating `DELETE /v1/me` with such a token is 204 again (idempotent, never 404). Clients should drop the session after a successful delete.
 
@@ -246,7 +246,7 @@ The API sends push notifications to the iOS app over APNs directly (no Firebase;
 
 **The topic is per device.** The app sends its `bundleId` in the `PUT`, and the record keeps it as its `apns-topic`, so builds with different bundle ids can share one deployment (for example dev and staging builds against one deployment) and a Staging token is never sent with the Production topic. When `APNS_TOPICS` is set, a `bundleId` outside the list is a `422` naming the field, which catches a typo before it stores a token that can never receive. Without `APNS_TOPICS` any well-formed bundle id is stored (push is off anyway).
 
-The sender is `src/infrastructure/push/ApnsSender.ts` (ES256 provider token with `jose`, signed at most once per 50 minutes, HTTP/2 through `node:http2`). A `410`, `BadDeviceToken` or `DeviceTokenNotForTopic` answer means the token is dead; anything else is a retryable failure. Tests use a fake transport and a fake sender, so no test talks to Apple.
+The sender is `src/adapters/push/ApnsSender.ts` (ES256 provider token with `jose`, signed at most once per 50 minutes, HTTP/2 through `node:http2`). A `410`, `BadDeviceToken` or `DeviceTokenNotForTopic` answer means the token is dead; anything else is a retryable failure. Tests use a fake transport and a fake sender, so no test talks to Apple.
 
 ### Swapping auth providers later
 
@@ -415,12 +415,17 @@ The last request, **Delete the account**, deletes the signed-in user and all the
 ## Project layout
 
 ```
-src/
-  domain/             entities, services and ports (trips, users, devices, config, health)
-  infrastructure/     adapters: DynamoDB repositories, remote config file
-  application/        Hono app: routes, OpenAPI contract (contract/), HTTP helpers, auth middleware
-  adapters/http/      Lambda HTTP kit replacing the Hono app (Phase 3): defineRoutes on routeKey, body parsing, error mapping, auth from authorizer claims
-  auth/               token verification (Cognito, Apple, Google), Sign in with Apple revoke, identity provider admin (Cognito)
+src/                  hexagonal layers, see docs/architecture/layering.md
+  domain/             entities, rules and domain errors (trips: document limits, revision rule, summary; users; devices)
+  application/        use cases per area (trips/, users/, admin/) and the driven ports they need;
+                      ports/ (Clock, IdGenerator, IdentityVerifier, IdentityProviderAdmin, AppleTokenRevoker, ...), shared/Page.ts
+  adapters/
+    http/             Lambda HTTP kit replacing the Hono app (Phase 3): defineRoutes on routeKey, body parsing, error mapping, auth from authorizer claims
+    hono/             the running Hono app until serverless/4.6: routes, OpenAPI contract (contract/), HTTP helpers, auth middleware
+    dynamo/           DynamoDB repositories, export reader, health check, cursor encoding
+    auth/             token verification (Cognito, Apple, Google), Sign in with Apple revoke, identity provider admin (Cognito)
+    config/, push/    remote config file, APNs sender
+    system/           system clock and random ids
   handlers/           Lambda entry points; authTriggers.ts = Cognito sign-in triggers
   schemas/            Zod schemas of the API documents
   env.ts, uuid.ts     environment validation, shared UUID pattern
@@ -437,7 +442,7 @@ GLOSSARY.md           shared domain terms
 config/               remote-config.json
 env/                  per-environment variable templates
 graveyard/            retired Vercel, Supabase and Terraform-skeleton files (inert, see their READMEs)
-test/                 vitest suites
+test/                 vitest suites, mirroring src/ (domain/, application/, adapters/); helpers/ has the fakes
 openapi.yaml          generated API description
 bruno/                generated Bruno workspace with the API collection and environments (npm run collection)
 ```

@@ -10,9 +10,9 @@
  * verifier when the authenticator is built, so that path cannot be taken there.
  */
 
-import type { IdentityVerifier } from '../../auth/IdentityVerifier.js'
-import { UnauthorizedError } from '../../auth/JwtVerifier.js'
-import type { IdentityRepository } from '../../domain/users/IdentityRepository.js'
+import type { IdentityVerifier } from '../../application/ports/IdentityVerifier.js'
+import { UnauthorizedError } from '../../application/ports/IdentityVerifier.js'
+import type { IdentityRepository } from '../../application/users/IdentityRepository.js'
 import type { Identity } from '../../domain/users/User.js'
 import type { AppEnv } from '../../env.js'
 import { header, jwtClaims, type HttpEvent, type JwtClaims } from './event.js'

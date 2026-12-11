@@ -1,4 +1,4 @@
-/** Port: sending a push notification to one device. Pure types, no transport. */
+/** A push notification, where it goes and what came of sending it. Pure types, no transport. */
 
 /** Where to send: never log `token`. */
 export type PushTarget = {
@@ -22,8 +22,3 @@ export type PushResult =
   | { kind: 'token_invalid'; reason: string }
   /** Retryable, or a problem on our side. */
   | { kind: 'failed'; status: number | null; reason: string }
-
-export interface PushSender {
-  /** Never rejects: transport errors come back as `failed`. */
-  send(target: PushTarget, message: PushMessage): Promise<PushResult>
-}

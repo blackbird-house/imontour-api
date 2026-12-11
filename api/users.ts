@@ -6,9 +6,9 @@
  *
  * Bootstraps only the deps this domain needs:
  *   - DynamoUserRepository + DynamoDeviceRepository
- *   - UserService
+ *   - the user use cases (GetMe, UpdateMe, DeleteAccount), with the system clock
  *   - JwtVerifier + DynamoIdentityRepository (auth)
- *   - CognitoIdentityProviderAdmin (when USER_POOL_ID is set; a no-op otherwise), AppleRevoker
+ *   - CognitoIdentityProviderAdmin (when USER_POOL_ID is set; a no-op otherwise), AppleIdTokenRevoker
  */
 
 import { handle } from 'hono/aws-lambda'
@@ -16,21 +16,22 @@ import { OpenAPIHono } from '@hono/zod-openapi'
 import { requestId } from 'hono/request-id'
 import { bodyLimit } from 'hono/body-limit'
 import { loadConfig } from '../src/env.js'
-import { createDynamoClient } from '../src/infrastructure/dynamo/client.js'
-import { DynamoUserRepository } from '../src/infrastructure/dynamo/DynamoUserRepository.js'
-import { DynamoIdentityRepository } from '../src/infrastructure/dynamo/DynamoIdentityRepository.js'
-import { UserService } from '../src/domain/users/UserService.js'
-import { JwtVerifier } from '../src/auth/JwtVerifier.js'
-import { createIdentityProviderAdmin } from '../src/auth/CognitoIdentityProviderAdmin.js'
-import { AppleTokenRevoker, NoopAppleRevoker } from '../src/auth/AppleRevoker.js'
-import { bearerAuthMiddleware, type AuthVariables } from '../src/application/middleware/auth.js'
-import { registerMeRoutes } from '../src/application/routes/me.js'
-import { registerDeviceRoutes } from '../src/application/routes/devices.js'
-import { DynamoDeviceRepository } from '../src/infrastructure/dynamo/DynamoDeviceRepository.js'
-import { createApnsSender } from '../src/infrastructure/push/ApnsSender.js'
-import { errorHandler, payloadTooLarge } from '../src/application/http/errors.js'
-import { validationHook } from '../src/application/http/validation.js'
-import { MAX_BODY_BYTES } from '../src/application/App.js'
+import { createDynamoClient } from '../src/adapters/dynamo/client.js'
+import { DynamoUserRepository } from '../src/adapters/dynamo/DynamoUserRepository.js'
+import { DynamoIdentityRepository } from '../src/adapters/dynamo/DynamoIdentityRepository.js'
+import { createUserUseCases } from '../src/application/users/UserUseCases.js'
+import { systemClock } from '../src/adapters/system/systemClock.js'
+import { JwtVerifier } from '../src/adapters/auth/JwtVerifier.js'
+import { createIdentityProviderAdmin } from '../src/adapters/auth/CognitoIdentityProviderAdmin.js'
+import { AppleIdTokenRevoker, NoopAppleTokenRevoker } from '../src/adapters/auth/AppleIdTokenRevoker.js'
+import { bearerAuthMiddleware, type AuthVariables } from '../src/adapters/hono/middleware/auth.js'
+import { registerMeRoutes } from '../src/adapters/hono/routes/me.js'
+import { registerDeviceRoutes } from '../src/adapters/hono/routes/devices.js'
+import { DynamoDeviceRepository } from '../src/adapters/dynamo/DynamoDeviceRepository.js'
+import { createApnsSender } from '../src/adapters/push/ApnsSender.js'
+import { errorHandler, payloadTooLarge } from '../src/adapters/hono/http/errors.js'
+import { validationHook } from '../src/adapters/hono/http/validation.js'
+import { MAX_BODY_BYTES } from '../src/adapters/hono/App.js'
 
 function buildApp() {
   const config = loadConfig(process.env)
@@ -40,10 +41,10 @@ function buildApp() {
   const userRepo = new DynamoUserRepository(db, table)
   const identityRepo = new DynamoIdentityRepository(db, table)
   const verifier = new JwtVerifier(config.auth)
-  const userService = new UserService(userRepo)
   // DELETE /v1/me also deletes the Cognito user (USER_POOL_ID comes from template.yaml).
   const identityAdmin = createIdentityProviderAdmin(config.userPoolId)
-  const appleRevoker = config.apple ? new AppleTokenRevoker(config.apple) : new NoopAppleRevoker()
+  const appleRevoker = config.apple ? new AppleIdTokenRevoker(config.apple) : new NoopAppleTokenRevoker()
+  const users = createUserUseCases({ users: userRepo, identityAdmin, appleRevoker, clock: systemClock })
 
   const app = new OpenAPIHono<{ Variables: AuthVariables }>({ defaultHook: validationHook })
   app.use(requestId())
@@ -66,7 +67,7 @@ function buildApp() {
     scheme: 'bearer',
     bearerFormat: 'JWT',
   })
-  registerMeRoutes(app, userService, identityAdmin, appleRevoker)
+  registerMeRoutes(app, users)
   registerDeviceRoutes(app, new DynamoDeviceRepository(db, table), {
     sender: config.apns ? createApnsSender(config.apns) : null,
     topics: config.apns?.topics ?? null,

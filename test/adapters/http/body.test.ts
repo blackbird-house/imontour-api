@@ -3,7 +3,7 @@ import { z, ZodError } from 'zod'
 import { MAX_BODY_BYTES, parseJsonBody, parseParams, parseQuery, readJson } from '../../../src/adapters/http/body.js'
 import { HttpError } from '../../../src/adapters/http/errors.js'
 import { NotFoundError } from '../../../src/domain/shared/errors.js'
-import { MAX_BODY_BYTES as APP_MAX_BODY_BYTES } from '../../../src/application/App.js'
+import { MAX_BODY_BYTES as APP_MAX_BODY_BYTES } from '../../../src/adapters/hono/App.js'
 import { fakeEvent, jsonEvent } from './fixtures.js'
 
 function caught(fn: () => unknown): unknown {
