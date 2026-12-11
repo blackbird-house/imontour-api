@@ -25,7 +25,10 @@ import { NoopIdentityProviderAdmin } from '../src/auth/IdentityProviderAdmin.js'
 import { AppleTokenRevoker, NoopAppleRevoker } from '../src/auth/AppleRevoker.js'
 import { bearerAuthMiddleware, type AuthVariables } from '../src/application/middleware/auth.js'
 import { registerMeRoutes } from '../src/application/routes/me.js'
-import { errorHandler } from '../src/application/http/errors.js'
+import { registerDeviceRoutes } from '../src/application/routes/devices.js'
+import { DynamoDeviceRepository } from '../src/infrastructure/dynamo/DynamoDeviceRepository.js'
+import { createApnsSender } from '../src/infrastructure/push/ApnsSender.js'
+import { errorHandler, payloadTooLarge } from '../src/application/http/errors.js'
 import { validationHook } from '../src/application/http/validation.js'
 import { MAX_BODY_BYTES } from '../src/application/App.js'
 
@@ -49,12 +52,13 @@ function buildApp() {
   const limitBody = bodyLimit({
     maxSize: MAX_BODY_BYTES,
     onError: () => {
-      throw Object.assign(new Error('Payload too large'), { status: 413, code: 'payload_too_large' })
+      throw payloadTooLarge()
     },
   })
 
   app.use('/v1/me*', auth)
   app.on(['POST', 'PUT', 'PATCH'], '/v1/me', limitBody)
+  app.on(['POST', 'PUT', 'PATCH'], '/v1/me/*', limitBody)
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
     type: 'http',
@@ -62,6 +66,12 @@ function buildApp() {
     bearerFormat: 'JWT',
   })
   registerMeRoutes(app, userService, identityAdmin, appleRevoker)
+  registerDeviceRoutes(app, new DynamoDeviceRepository(db, table), {
+    sender: config.apns ? createApnsSender(config.apns) : null,
+    topics: config.apns?.topics ?? null,
+    // The test-push route is for dev and staging checks on a real device; it does not exist in production.
+    testRouteEnabled: config.appEnv !== 'prod',
+  })
 
   return app
 }

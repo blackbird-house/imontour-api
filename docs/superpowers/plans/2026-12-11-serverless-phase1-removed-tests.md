@@ -254,3 +254,20 @@ Trip summary fields in the list response
 - `test/auth/localKeys.test.ts` (2 tests): Local signing key file (replaced by AUTH_JWT_SECRET)
 - `test/auth/supabaseAdmin.test.ts` (8 tests): Supabase admin API
 - `test/db/migrate.test.ts` (14 tests): SQL migrations
+
+## Added by the merge of develop's push work (#31), 2026-12-11
+
+The push feature arrived built on Postgres. Its route tests were ported, not removed:
+`test/application/devices.test.ts` runs the same 42 cases on the real app with in-memory adapters
+(`test/helpers/memoryApp.ts`). The APNs sender tests moved to `test/infrastructure/ApnsSender.test.ts`.
+
+Removed with the Postgres code (port in Phase 4, against DynamoDB Local, for `DynamoDeviceRepository`):
+
+- `test/repo/devices.test.ts`: upsert creates and updates one record per install, keeps `createdAt`;
+  a re-register by another user moves the record; the 20-device cap drops the least recently active and
+  never the record being written; `remove` only deletes the owner's record, and with `ifToken` only while
+  that token is still stored; `getPushTarget` is null for another user's install; account deletion removes
+  the user's devices (and, on DynamoDB, the `INSTALL#` owner items) and nothing else.
+- `test/routes/admin.test.ts` (export now includes devices), `test/db/migrate.test.ts` (`004_devices.sql`),
+  `test/deps.test.ts` (push wiring): obsolete with the old app; the export case is covered by the list above
+  for `DynamoExportService`.

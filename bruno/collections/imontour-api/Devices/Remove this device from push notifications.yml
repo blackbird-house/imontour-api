@@ -1,0 +1,20 @@
+info:
+  name: "Remove this device from push notifications"
+  type: http
+  seq: 2
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/me/devices/5d3f0a7e-2c41-4b8a-9e66-0a1b2c3d4e5f"
+  headers:
+    - name: "Accept"
+      value: "application/json"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  Remove this device from push notifications
+
+  Idempotent: 204 whether or not the record existed, and also when it belongs to someone else (that is not revealed, and the other account keeps it). The app calls it before sign-out, on session end, account deletion, when the notification permission is turned off and when the feature flag is turned off.

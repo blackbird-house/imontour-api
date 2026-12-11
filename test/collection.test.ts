@@ -48,7 +48,7 @@ describe('Bruno collection', () => {
     const folders = Object.keys(files)
       .filter((n) => n.endsWith('/folder.yml'))
       .map((n) => n.split('/')[0])
-    expect(folders).toEqual(['Config', 'Health', 'Trips', 'Me', 'Admin'])
+    expect(folders).toEqual(['Config', 'Health', 'Trips', 'Me', 'Devices', 'Admin'])
   })
 
   it('sends the collection bearer token by default and nothing on the public requests', () => {

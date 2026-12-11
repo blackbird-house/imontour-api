@@ -5,7 +5,7 @@ export const MAX_DISPLAY_NAME_LENGTH = 100
 export const MAX_LOCALE_LENGTH = 35
 
 // BCP 47-shaped (en, en-GB, zh-Hans-CN); iOS may send `_` as separator, which is accepted as is.
-const LOCALE = /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/
+export const LOCALE = /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/
 
 export const userSchema = z
   .object({

@@ -119,6 +119,7 @@ curl -s -X PATCH $BASE/v1/me \
 | `AUTH_JWKS_URL` | exactly one of this and `AUTH_JWT_SECRET` | dev, staging, prod | Public signing keys URL used to verify tokens | none |
 | `AUTH_JWT_SECRET` | exactly one of this and `AUTH_JWKS_URL` | local | HS256 shared secret that `npm run token` signs with. Secret | none |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_CLIENT_ID` | no, all four or none | dev, staging, prod | Let `DELETE /v1/me` revoke the user's Sign in with Apple token (see [Account deletion and Apple](#account-deletion-and-sign-in-with-apple)). Team id, key id and contents of the `.p8` key (newlines may be written `\n`), and the app's bundle id. The key is a secret. Without them the revoke is skipped | none |
+| `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APNS_TOPICS` | no, all four or none | dev, staging, prod | Let the API send push notifications over APNs (see [Push notifications](#push-notifications-devices)). Team id, key id and contents of the `.p8` key with the Apple Push Notifications service enabled (newlines may be written `\n`), and a comma-separated list of the bundle ids the API sends for (each is an `apns-topic`; a device may only register with one of them). The key is a secret. Without them devices still register, and the test-push route answers 503 | none |
 | `ADMIN_API_KEY` | no | dev, staging, prod | Turns on the operator-only `POST /v1/admin/export` (see [Data export](#data-export-operator-only)). At least 32 characters. Secret. Unset: the route does not exist (404) | none |
 | `CONFIG_FILE` | no | all | Remote config document served at `GET /v1/config` | `config/remote-config.json` |
 | `AWS_ENDPOINT_URL_DYNAMODB` | local only | local | DynamoDB Local endpoint, read by the AWS SDK | none |
@@ -127,6 +128,7 @@ Checks at startup (a violation throws a `ConfigError` naming the variable):
 
 - `AUTH_JWKS_URL` and `AUTH_JWT_SECRET` are mutually exclusive, and one of them is required.
 - `ADMIN_API_KEY` must be at least 32 characters; the four `APPLE_*` variables must be set together or not at all.
+- `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPICS` must be set together or not at all; `APNS_TOPICS` needs at least one bundle id.
 - Empty strings count as unset.
 
 ## Auth
@@ -157,7 +159,7 @@ curl -s -X POST https://<api>/v1/admin/export \
   -d '{"email":"person@example.com"}' -o export.json
 ```
 
-- Returns `{ exportedAt, users: [{ user, identities, trips }] }`: the profile, sign-in identities and the full trip documents. The email match is case-insensitive; several accounts with the same email are all returned. 404 if there is none.
+- Returns `{ exportedAt, users: [{ user, identities, trips, devices }] }`: the profile, sign-in identities, the full trip documents and the push devices (install id, bundle id, APNs token and environment, platform, app version, locale, time zone, last active time and notification choices). The email match is case-insensitive; several accounts with the same email are all returned. 404 if there is none.
 - **Verify the requester first**: reply only to the address the account is registered with (or have them confirm from inside the app), and send the file through a secure channel.
 - The address travels in the body, not the URL, and the audit log line (`admin export: users <ids>`) never contains it. Wrong or missing key: 401.
 - Rotate the key by changing the env var and redeploying. Remove it to switch the route off.
@@ -194,6 +196,22 @@ Bearer token -> verifier -> { issuer, subject, email? }
 - `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips and identities cascade (204). Required by Apple for apps with Sign in with Apple. Afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (Supabase adapter when `AUTH_ADMIN_URL` and `AUTH_ADMIN_SERVICE_KEY` are set, no-op otherwise, including locally). Provider cleanup is best effort: a failure is logged and the request still answers 204. The Supabase adapter has not been exercised against a real project yet.
 
 A token that is still valid after deletion (it lives until `exp`) provisions a fresh, empty account on the next request, so `GET` and `PATCH /v1/me` do not answer 404 for it; 404 only appears in a race with a concurrent delete. Repeating `DELETE /v1/me` with such a token is 204 again (idempotent, never 404). Clients should drop the session after a successful delete.
+
+### Push notifications (devices)
+
+The API sends push notifications to the iOS app over APNs directly (no Firebase; see the iOS repo's ADR-0025 and `docs/api/push-requirements.md`). Stage 1 is built: the device records, the endpoints and the sender. The reminder scheduler and the announcement tool come later (design: `docs/superpowers/specs/2026-11-26-push-devices-design.md`).
+
+- `PUT /v1/me/devices/{installId}`: register or update this install's device (APNs token and environment, platform, app version, locale, time zone, `lastActiveAt` and a flat `preferences` object). Idempotent. If the id belongs to another user the record moves to the caller. A user keeps at most 20 devices (the least recently active are dropped). `422` names the field that is out of range; a non-UUID `installId` is `404`.
+- `DELETE /v1/me/devices/{installId}`: always `204`, also when the record is missing or someone else's (which is not revealed and not touched).
+- `POST /v1/me/devices/{installId}/test`: sends a literal "Test notification" to the caller's own device, to check delivery on a real phone. `404` in production (`APP_ENV=prod`) and for a device that is missing or not the caller's; `409` when APNs rejected the token (the record is removed); `502` when APNs did not deliver; `503` when the server has no APNs credentials.
+- Account deletion removes the user's devices (every item in the user's DynamoDB partition, plus the install → owner items).
+- Storage: `DynamoDeviceRepository` keeps each record in its owner's partition (`USER#<id>` / `DEVICE#<installId>`) and an `INSTALL#<installId>` / `OWNER` item naming the owner, so a re-register by another account finds and moves the record in one transaction.
+
+**Apple Developer setup (once per team).** Create a key under Keys with the *Apple Push Notifications service (APNs)* capability, download the `.p8` once, and note its key id and the team id. One key serves all three environments. Each App ID (`com.blackbird.imontour.dev`, `.staging` and the production id) needs the Push Notifications capability. Set `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `APNS_TOPICS` (for example `com.blackbird.imontour.dev,com.blackbird.imontour.staging`) on the deployment.
+
+**The topic is per device.** The app sends its `bundleId` in the `PUT`, and the record keeps it as its `apns-topic`, so builds with different bundle ids can share one deployment (for example dev and staging builds against one deployment) and a Staging token is never sent with the Production topic. When `APNS_TOPICS` is set, a `bundleId` outside the list is a `422` naming the field, which catches a typo before it stores a token that can never receive. Without `APNS_TOPICS` any well-formed bundle id is stored (push is off anyway).
+
+The sender is `src/infrastructure/push/ApnsSender.ts` (ES256 provider token with `jose`, signed at most once per 50 minutes, HTTP/2 through `node:http2`). A `410`, `BadDeviceToken` or `DeviceTokenNotForTopic` answer means the token is dead; anything else is a retryable failure. Tests use a fake transport and a fake sender, so no test talks to Apple.
 
 ### Swapping auth providers later
 

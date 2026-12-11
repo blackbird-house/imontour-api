@@ -20,7 +20,7 @@ import { TripService } from '../src/domain/trips/TripService.js'
 import { JwtVerifier } from '../src/auth/JwtVerifier.js'
 import { bearerAuthMiddleware, type AuthVariables } from '../src/application/middleware/auth.js'
 import { registerTripRoutes } from '../src/application/routes/trips.js'
-import { errorHandler } from '../src/application/http/errors.js'
+import { errorHandler, payloadTooLarge } from '../src/application/http/errors.js'
 import { validationHook } from '../src/application/http/validation.js'
 import { MAX_BODY_BYTES } from '../src/application/App.js'
 
@@ -42,7 +42,7 @@ function buildApp() {
   const limitBody = bodyLimit({
     maxSize: MAX_BODY_BYTES,
     onError: () => {
-      throw Object.assign(new Error('Payload too large'), { status: 413, code: 'payload_too_large' })
+      throw payloadTooLarge()
     },
   })
 

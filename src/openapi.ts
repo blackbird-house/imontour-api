@@ -29,6 +29,8 @@ export function buildOpenApiDocument(): object {
     appleRevoker: deps,
     health: deps,
     remoteConfig: deps,
+    devices: deps,
+    push: { sender: null, topics: null, testRouteEnabled: true },
     adminApiKey: 'unused',
   })
   return app.getOpenAPI31Document({

@@ -18,6 +18,8 @@ type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-exp
 
 let target: ApiTarget
 const created: string[] = []
+/** Device install ids registered by the tests, removed again at the end. */
+const devices: string[] = []
 const remote = () => target.mode === 'remote'
 // A CDN that compresses a response (Vercel does) may turn a strong ETag into a weak one: `W/"1"`.
 const opaque = (etag: string | null) => etag?.replace(/^W\//, '')
@@ -36,6 +38,9 @@ afterAll(async () => {
   try {
     for (const id of created) {
       await call(`/v1/trips/${id}`, { method: 'DELETE' }).catch(() => undefined)
+    }
+    for (const id of devices) {
+      await call(`/v1/me/devices/${id}`, { method: 'DELETE' }).catch(() => undefined)
     }
   } finally {
     await target.stop()
@@ -428,6 +433,78 @@ suite('/v1/me', () => {
     expect(((await (await call('/v1/trips', { token })).json()) as { items: Json[] }).items).toEqual([])
     // Deleting again is idempotent.
     expect((await call('/v1/me', { method: 'DELETE', token })).status).toBe(204)
+  })
+})
+
+suite('/v1/me/devices', () => {
+  const deviceBody = (over: Json = {}): Json => ({
+    bundleId: 'com.blackbird.imontour.dev',
+    apnsToken: 'a1b2c3d4e5f6',
+    apnsEnvironment: 'development',
+    platform: 'ios',
+    appVersion: '0.0.0-api-test',
+    locale: 'en-GB',
+    timeZone: 'Europe/London',
+    lastActiveAt: '2026-12-01T09:30:00Z',
+    preferences: { tripReminders: true, tripStartLeadDays: 3, announcements: false },
+    ...over,
+  })
+  const newInstallId = () => {
+    const id = randomUUID()
+    devices.push(id)
+    return id
+  }
+
+  it('PUT stores the device and a second PUT is idempotent', async () => {
+    const id = newInstallId()
+    const first = await call(`/v1/me/devices/${id}`, { method: 'PUT', json: deviceBody() })
+    expect(first.status).toBe(200)
+    expect(first.headers.get('content-type')).toContain('application/json')
+    const stored = (await first.json()) as Json
+    expect(stored).toMatchObject({
+      ...deviceBody(),
+      lastActiveAt: '2026-12-01T09:30:00.000Z',
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    })
+
+    const second = await call(`/v1/me/devices/${id}`, { method: 'PUT', json: deviceBody({ apnsToken: 'ffee' }) })
+    expect(second.status).toBe(200)
+    expect(await second.json()).toMatchObject({ apnsToken: 'ffee', createdAt: stored.createdAt })
+  })
+
+  it('DELETE answers 204 twice', async () => {
+    const id = newInstallId()
+    await call(`/v1/me/devices/${id}`, { method: 'PUT', json: deviceBody() })
+    for (let i = 0; i < 2; i++) {
+      const res = await call(`/v1/me/devices/${id}`, { method: 'DELETE' })
+      expect(res.status).toBe(204)
+      expect(await res.text()).toBe('')
+    }
+  })
+
+  it('names the field of a value that is not allowed with 422', async () => {
+    const res = await call(`/v1/me/devices/${newInstallId()}`, {
+      method: 'PUT',
+      json: deviceBody({ preferences: { tripStartLeadDays: 2 } }),
+    })
+    const error = (await expectError(res, 422, 'unprocessable')).error as { message: string }
+    expect(error.message).toContain('preferences.tripStartLeadDays')
+  })
+
+  it('answers 401 without a token', async () => {
+    const id = randomUUID()
+    await expectError(
+      await call(`/v1/me/devices/${id}`, { method: 'PUT', token: null, json: deviceBody() }),
+      401,
+      'unauthorized',
+    )
+    await expectError(await call(`/v1/me/devices/${id}`, { method: 'DELETE', token: null }), 401, 'unauthorized')
+    await expectError(await call(`/v1/me/devices/${id}/test`, { method: 'POST', token: null }), 401, 'unauthorized')
+  })
+
+  it('answers 404 to a test push for a device that is not registered', async () => {
+    await expectError(await call(`/v1/me/devices/${randomUUID()}/test`, { method: 'POST' }), 404, 'not_found')
   })
 })
 

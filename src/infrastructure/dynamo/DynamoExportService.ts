@@ -8,6 +8,7 @@ import { ScanCommand } from '@aws-sdk/lib-dynamodb'
 import type { ExportService, UserExport } from '../../domain/users/ExportService.js'
 import type { Destination } from '../../domain/trips/Trip.js'
 import { tableKeys, type DynamoDb } from './client.js'
+import { toDevice } from './DynamoDeviceRepository.js'
 
 type UserItem = {
   pk: string
@@ -80,6 +81,13 @@ export class DynamoExportService implements ExportService {
               updatedAt: item.updatedAt,
             }
           })
+        const devices = items
+          .filter((i) => (i as { sk: string }).sk.startsWith('DEVICE#'))
+          .map((i) => {
+            const item = i as unknown as Parameters<typeof toDevice>[0]
+            return { installId: item.installId, ...toDevice(item) }
+          })
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.installId.localeCompare(b.installId))
         return {
           user: {
             id: u.userId,
@@ -91,6 +99,7 @@ export class DynamoExportService implements ExportService {
           },
           identities,
           trips,
+          devices,
         }
       }),
     )

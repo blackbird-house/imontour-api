@@ -16,11 +16,13 @@ import type { IdentityRepository } from '../domain/users/IdentityRepository.js'
 import type { TripService } from '../domain/trips/TripService.js'
 import type { UserService } from '../domain/users/UserService.js'
 import type { ExportService } from '../domain/users/ExportService.js'
-import { errorHandler } from './http/errors.js'
+import type { DeviceRepository } from '../domain/devices/DeviceRepository.js'
+import { errorHandler, payloadTooLarge } from './http/errors.js'
 import { validationHook } from './http/validation.js'
 import { bearerAuthMiddleware, type AuthVariables } from './middleware/auth.js'
 import { adminRoutes } from './routes/admin.js'
 import { configRoute } from './routes/config.js'
+import { registerDeviceRoutes, type PushDeps } from './routes/devices.js'
 import { healthRoute } from './routes/health.js'
 import { registerMeRoutes } from './routes/me.js'
 import { registerTripRoutes } from './routes/trips.js'
@@ -37,6 +39,8 @@ export type AppDeps = {
   appleRevoker: AppleRevoker
   health: HealthPort
   remoteConfig: RemoteConfigPort
+  devices: DeviceRepository
+  push: PushDeps
   adminApiKey?: string
 }
 
@@ -48,9 +52,7 @@ export function createApp(
   app.use(requestId())
   if (opts.requestLog) app.use(logger())
   app.onError(errorHandler)
-  app.notFound(() => {
-    throw { name: 'NotFoundError', message: 'Not found', status: 404 } as never
-  })
+  app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found' } }, 404))
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
     type: 'http',
@@ -62,13 +64,7 @@ export function createApp(
   const limitBody = bodyLimit({
     maxSize: MAX_BODY_BYTES,
     onError: () => {
-      throw {
-        name: 'HttpApiError',
-        status: 413,
-        code: 'payload_too_large',
-        message: 'Payload too large',
-        extra: {},
-      } as never
+      throw payloadTooLarge()
     },
   })
 
@@ -76,6 +72,7 @@ export function createApp(
   app.use('/v1/me*', auth)
   app.on(['POST', 'PUT', 'PATCH'], '/v1/trips/*', limitBody)
   app.on(['POST', 'PUT', 'PATCH'], '/v1/me', limitBody)
+  app.on(['POST', 'PUT', 'PATCH'], '/v1/me/*', limitBody)
 
   app.route('/v1', configRoute(deps.remoteConfig))
   app.route('/v1', healthRoute(deps.health))
@@ -83,6 +80,7 @@ export function createApp(
 
   registerTripRoutes(app, deps.tripService)
   registerMeRoutes(app, deps.userService, deps.identityAdmin, deps.appleRevoker)
+  registerDeviceRoutes(app, deps.devices, deps.push)
 
   return app
 }

@@ -3,6 +3,7 @@
  * Returns everything stored about a user, found by email.
  */
 
+import type { Device } from '../devices/Device.js'
 import type { Destination } from '../trips/Trip.js'
 
 export type UserExport = {
@@ -24,6 +25,8 @@ export type UserExport = {
     createdAt: string
     updatedAt: string
   }[]
+  /** Push registrations (one per app install), with the APNs token and notification choices. */
+  devices: (Device & { installId: string })[]
 }
 
 export interface ExportService {

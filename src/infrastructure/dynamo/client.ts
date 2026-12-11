@@ -6,6 +6,7 @@
  *   pk=USER#<userId>  sk=IDENTITY#<iss>#<sub>  → identity map
  *   pk=USER#<userId>  sk=TRIP#<tripId>          → trip document
  *   pk=USER#<userId>  sk=DEVICE#<installId>     → device record
+ *   pk=INSTALL#<installId>  sk=OWNER            → which user holds a device (moved on re-register)
  *
  * GSI1 (gsi1pk, gsi1sk) — identity lookup: issuer → subject → userId
  */
@@ -32,6 +33,7 @@ export const tableKeys = {
   identitySk: (issuer: string, subject: string) => `IDENTITY#${issuer}#${subject}`,
   tripSk: (tripId: string) => `TRIP#${tripId}`,
   deviceSk: (installId: string) => `DEVICE#${installId}`,
+  installPk: (installId: string) => `INSTALL#${installId}`,
   gsi1pk: (issuer: string) => `IDENTITY#${issuer}`,
   gsi1sk: (subject: string) => subject,
 }

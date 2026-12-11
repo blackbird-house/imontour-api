@@ -14,6 +14,7 @@ This policy covers the Imontour app and the service behind it, which saves your 
 
 - **Account details.** When you sign in with Apple or Google we receive an identifier for your account and, if you allow it, your email address. If you choose, you can set a display name and your app language.
 - **Your trips.** The trips and destinations you create: names, places, dates and any text you type.
+- **Notification details.** If you allow notifications, we store a token Apple gives your device so we can send them, together with your device type, app version, language, time zone, when you last used the app and which notifications you chose (trip reminders, how many days ahead, announcements). We use them only to send you the notifications you chose, and remove them when you sign out, turn notifications off or delete your account.
 - **Technical logs.** Our hosting provider records technical details of requests (such as IP address, time, and the page requested) to keep the service running and secure. These logs are not linked to your account by us.
 
 We do not collect your device location, contacts or photos through the service, we do not use advertising or tracking, and we do not sell your data.
@@ -26,7 +27,7 @@ To provide the service: sign you in, save and return your trips, and keep the se
 
 - **Supabase** (database and sign-in), data stored in Ireland (EU).
 - **Vercel** (hosting and request logs), ⟦processed in the United States / EU, update after the function region moves⟧.
-- **Apple and Google**, when you use their sign-in.
+- **Apple and Google**, when you use their sign-in. **Apple** also delivers our notifications to your device (Apple Push Notification service).
 
 These providers act on our behalf under their own data-protection terms. ⟦Transfer mechanism for US processing, e.g. Standard Contractual Clauses / Data Privacy Framework — confirm with the providers' DPAs.⟧
 

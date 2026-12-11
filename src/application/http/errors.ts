@@ -31,6 +31,9 @@ export const badRequest = (msg: string) => new HttpApiError(400, 'bad_request', 
 export const conflict = (msg: string) => new HttpApiError(409, 'conflict', msg)
 export const payloadTooLarge = () => new HttpApiError(413, 'payload_too_large', 'Payload too large')
 export const unprocessable = (msg: string) => new HttpApiError(422, 'unprocessable', msg)
+export const badGateway = (msg: string) => new HttpApiError(502, 'bad_gateway', msg)
+export const pushUnavailable = () =>
+  new HttpApiError(503, 'push_unavailable', 'Push notifications are not configured on this server')
 
 /** Strong ETag for a trip revision, e.g. `"3"`. */
 export function formatEtag(revision: number): string {

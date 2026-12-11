@@ -82,9 +82,9 @@ describe('OpenAPI document', () => {
     expect(doc.components.schemas.TripInput.properties.schemaVersion.default).toBe(1)
   })
 
-  it('tags operations Trips, Me, Config and Health', () => {
+  it('tags operations Trips, Me, Devices, Config and Health', () => {
     const tags = new Set(operations().flatMap(({ op }) => op.tags as string[]))
-    expect([...tags].sort()).toEqual(['Config', 'Health', 'Me', 'Trips'])
+    expect([...tags].sort()).toEqual(['Config', 'Devices', 'Health', 'Me', 'Trips'])
   })
 
   it('defines the bearerAuth scheme and applies it to trips and me only', () => {
@@ -152,7 +152,9 @@ describe('OpenAPI document', () => {
 
   it('declares 413 only on operations that accept a body, and 500 everywhere', () => {
     for (const { path, method, op } of operations()) {
-      const hasBody = ['post', 'put', 'patch'].includes(method) && (path.startsWith('/v1/trips') || path === '/v1/me')
+      const hasBody =
+        ['post', 'put', 'patch'].includes(method) &&
+        (path.startsWith('/v1/trips') || path === '/v1/me' || path === '/v1/me/devices/{installId}')
       expect(op.responses['413'] !== undefined, `${method} ${path} 413`).toBe(hasBody)
       expect(op.responses['500'], `${method} ${path} 500`).toBeDefined()
     }
@@ -187,8 +189,11 @@ describe('OpenAPI document', () => {
       'get /v1/me': 'getMe',
       'patch /v1/me': 'updateMe',
       'delete /v1/me': 'deleteMe',
+      'put /v1/me/devices/{installId}': 'putDevice',
+      'delete /v1/me/devices/{installId}': 'deleteDevice',
+      'post /v1/me/devices/{installId}/test': 'testDevicePush',
     })
-    expect(new Set(Object.values(ids)).size).toBe(11)
+    expect(new Set(Object.values(ids)).size).toBe(14)
   })
 
   it('documents the Me schemas: User fields, and UpdateUser with both fields optional and nullable', () => {

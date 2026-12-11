@@ -112,6 +112,11 @@ export class DynamoUserRepository implements UserRepository {
         }
       })
 
+    // The install → owner items of this user's devices live outside the user partition.
+    for (const item of allItems.filter((i) => i.sk.startsWith('DEVICE#'))) {
+      allItems.push({ pk: tableKeys.installPk(item.sk.slice('DEVICE#'.length)), sk: 'OWNER' })
+    }
+
     // 2. Batch-delete 25 at a time.
     for (let i = 0; i < allItems.length; i += 25) {
       await this.db.send(
