@@ -54,13 +54,18 @@ export class DynamoTripRepository implements TripRepository {
       }),
     )
 
-    // Query returned up to limit + 1 items in key order. The extra one only tells us there is more;
-    // the cursor is the key of the last item we return, so the next page starts right after it.
+    // Query asked for limit + 1 items in key order; the extra one only tells us there is more.
+    // DynamoDB can also stop early (1 MB read cap) and return fewer items with LastEvaluatedKey set;
+    // a short page is valid, and the list is not over while LastEvaluatedKey is present.
+    // The cursor is the key of the last item we return, so the next page starts right after it.
+    // With no items at all, LastEvaluatedKey itself is the place to resume from.
     const items = (result.Items ?? []) as TripItem[]
-    const hasMore = items.length > limit
+    const lastEvaluatedKey = result.LastEvaluatedKey as { pk: string; sk: string } | undefined
+    const hasMore = items.length > limit || !!lastEvaluatedKey
     const pageItems = items.slice(0, limit)
     const last = pageItems[pageItems.length - 1]
-    const nextCursor = hasMore && last ? encodeCursor({ pk: last.pk, sk: last.sk }) : null
+    const resumeKey = last ? { pk: last.pk, sk: last.sk } : lastEvaluatedKey
+    const nextCursor = hasMore && resumeKey ? encodeCursor({ pk: resumeKey.pk, sk: resumeKey.sk }) : null
 
     // Order within the page is unchanged (newest first); ordering across pages is a separate bug.
     const page = [...pageItems].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))

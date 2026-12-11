@@ -31,6 +31,12 @@ export class FakeDynamo {
   readonly items = new Map<string, Item>()
   readonly sent: { name: string; input: Record<string, unknown> }[] = []
 
+  /**
+   * `maxItemsPerRead` caps how many items one Query reads, like DynamoDB's 1 MB limit: the read
+   * stops early and reports LastEvaluatedKey even if the caller's Limit is higher.
+   */
+  constructor(private readonly options: { maxItemsPerRead?: number } = {}) {}
+
   /** The fake, typed as the client the adapters take. */
   get client(): DynamoDb {
     return this as unknown as DynamoDb
@@ -77,13 +83,15 @@ export class FakeDynamo {
       } else {
         throw new Error('FakeDynamo: unsupported query')
       }
-      // Like DynamoDB: start after ExclusiveStartKey, stop after Limit items and then report the
-      // key of the last item read as LastEvaluatedKey (even when nothing is left after it).
+      // Like DynamoDB: start after ExclusiveStartKey and stop once Limit (or the per-read cap) items
+      // are read, then report the key of the last item read as LastEvaluatedKey, even when nothing is
+      // left after it (an exact fit still gets one).
       const start = input.ExclusiveStartKey as Key | undefined
       if (start) items = items.filter((i) => i.sk.localeCompare(start.sk) > 0)
-      const limit = input.Limit as number | undefined
-      if (limit !== undefined && items.length > limit) {
-        const read = items.slice(0, limit)
+      const caps = [input.Limit as number | undefined, this.options.maxItemsPerRead].filter((n) => n !== undefined)
+      const cap = caps.length ? Math.min(...caps) : undefined
+      if (cap !== undefined && items.length >= cap) {
+        const read = items.slice(0, cap)
         const last = read[read.length - 1]!
         return { Items: read.map((i) => structuredClone(i)), LastEvaluatedKey: { pk: last.pk, sk: last.sk } }
       }

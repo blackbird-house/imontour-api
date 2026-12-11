@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DynamoTripRepository } from '../../src/infrastructure/dynamo/DynamoTripRepository.js'
+import { CURRENT_SCHEMA_VERSION } from '../../src/domain/trips/Trip.js'
+import { encodeCursor } from '../../src/domain/shared/Cursor.js'
 import { FakeDynamo } from '../helpers/fakeDynamo.js'
 
 const TABLE = 'imontour-test'
@@ -8,10 +10,19 @@ const USER = 'user-1'
 let db: FakeDynamo
 let repo: DynamoTripRepository
 
+function useRepo(options?: ConstructorParameters<typeof FakeDynamo>[0]) {
+  db = new FakeDynamo(options)
+  repo = new DynamoTripRepository(db.client, TABLE)
+}
+
 async function seed(count: number, userId = USER) {
   const ids: string[] = []
   for (let n = 1; n <= count; n++) {
-    const trip = await repo.create(userId, { schemaVersion: 1, name: `Trip ${n}`, destinations: [] } as never)
+    const trip = await repo.create(userId, {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      name: `Trip ${n}`,
+      destinations: [],
+    })
     ids.push(trip.id)
   }
   return ids
@@ -68,5 +79,50 @@ describe('DynamoTripRepository.list paging', () => {
     const ids = await seed(3)
     const { pages } = await readAllPages(2)
     expect(pages.flat().sort()).toEqual([...ids].sort())
+  })
+
+  it('works with limit 1', async () => {
+    const ids = await seed(3)
+    const { pages, cursors } = await readAllPages(1)
+
+    expect(pages.map((p) => p.length)).toEqual([1, 1, 1])
+    expect(pages.flat().sort()).toEqual([...ids].sort())
+    expect(cursors).toEqual([expect.any(String), expect.any(String), null])
+  })
+
+  it('still returns a cursor when DynamoDB cuts a read short (1 MB cap) and later pages finish the list', async () => {
+    useRepo({ maxItemsPerRead: 2 })
+    const ids = await seed(5)
+
+    // Asks for 11 but the read stops at 2: a short page, yet more trips remain.
+    const first = await repo.list(USER, { limit: 10 })
+    expect(first.items).toHaveLength(2)
+    expect(first.nextCursor).not.toBeNull()
+
+    const { pages, cursors } = await readAllPages(10)
+    expect(pages.map((p) => p.length)).toEqual([2, 2, 1])
+    expect(pages.flat().sort()).toEqual([...ids].sort())
+    expect(cursors[2]).toBeNull()
+  })
+
+  it('accepts an old-format cursor holding just {pk, sk}', async () => {
+    const ids = await seed(3)
+    const all = db.all().sort((a, b) => a.sk.localeCompare(b.sk))
+    const cursor = Buffer.from(JSON.stringify({ pk: all[0]!.pk, sk: all[0]!.sk }), 'utf8').toString('base64url')
+
+    const page = await repo.list(USER, { limit: 10, cursor })
+    expect(page.items.map((t) => t.id).sort()).toEqual([all[1]!.tripId, all[2]!.tripId].sort())
+    expect(page.items.map((t) => t.id)).not.toContain(all[0]!.tripId)
+    expect(ids).toHaveLength(3)
+  })
+
+  it('resumes from LastEvaluatedKey when a read returns no items but is not finished', async () => {
+    const key = { pk: `USER#${USER}`, sk: 'TRIP#abc' }
+    const stub = { send: async () => ({ Items: [], LastEvaluatedKey: key }) }
+    const stubRepo = new DynamoTripRepository(stub as never, TABLE)
+
+    const page = await stubRepo.list(USER, { limit: 5 })
+    expect(page.items).toEqual([])
+    expect(page.nextCursor).toBe(encodeCursor(key))
   })
 })
