@@ -137,6 +137,10 @@ Resources:
       UsernameConfiguration:
         CaseSensitive: false
       AutoVerifiedAttributes: [email]
+      # A changed email only takes effect once the new address is verified; until
+      # then the old, verified one stays on the account.
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
       Schema:
         - Name: email
           AttributeDataType: String
@@ -296,13 +300,17 @@ Resources:
       Environment:
         Variables:
           # Apple and APNs keys are SecureString parameters under this path
+          # (apple/team-id, apple/key-id, apple/private-key, apple/client-id,
+          # apns/team-id, apns/key-id, apns/private-key, apns/topics)
           # (written by scripts/aws-secrets.sh, Phase 5.1). CloudFormation can't
           # put SecureStrings into environment variables, so the function reads
           # them at cold start.
           SECRETS_PATH: !Sub '/imontour/${Stage}/'
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
-        - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/*' }
+        # Only its own secrets: <SECRETS_PATH>apple/* and <SECRETS_PATH>apns/*.
+        - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/apple/*' }
+        - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/apns/*' }
       Events:
         GetMe: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /v1/me } }
         UpdateMe: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: PATCH, Path: /v1/me } }
@@ -381,7 +389,8 @@ Resources:
           SECRETS_PATH: !Sub '/imontour/${Stage}/'
       Policies:
         - DynamoDBReadPolicy: { TableName: !Ref Table }
-        - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/*' }
+        # Only the admin key, not the Apple or APNs keys.
+        - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/admin-api-key' }
       Events:
         Export:
           {
