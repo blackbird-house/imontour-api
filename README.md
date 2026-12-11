@@ -141,7 +141,7 @@ Dev shares the staging project's database but is isolated in its own schema. Mig
 Safety guards, enforced at startup (a violation throws a `ConfigError` naming the variable):
 
 - `APP_ENV=dev`, `staging` and `prod` refuse a `DATABASE_URL` that points at a local host: `localhost` (also `localhost.` and `*.localhost`), any `127.0.0.0/8` address, `::1` in any spelling, `::`, IPv4-mapped loopback (`::ffff:127.0.0.1`), `0.0.0.0`, `host.docker.internal`, or an empty host (a Unix socket, `postgres:///db?host=/var/run/postgresql`). `APP_ENV=local` is unrestricted.
-- The Vercel entrypoint (`api/index.ts`) refuses `APP_ENV=local`.
+- (Retired) The Vercel entrypoint, now in `graveyard/vercel/`, refused `APP_ENV=local`.
 - `AUTH_LOCAL_KEY_FILE` is only allowed when `APP_ENV=local`, so self-signed local tokens can never be accepted elsewhere.
 - `AUTH_JWKS_URL` and `AUTH_JWT_SECRET` are mutually exclusive, and one of them is required outside local.
 - `AUTH_ADMIN_URL` and `AUTH_ADMIN_SERVICE_KEY` must be set together or not at all.
@@ -292,7 +292,9 @@ It creates the CloudFormation service role `imontour-guardrails-cfn`, the stack 
 4. Leave the **Data API** schemas as they are and never add `dev` to its exposed schemas. The API talks to Postgres directly and never uses the Data API; migration `003_enable_rls.sql` turns on row level security (no policies) and drops the `anon`/`authenticated` grants, so the anon key shipped in the app cannot read or write any table through `/rest/v1`. The API connects as the table owner (`postgres`), which bypasses RLS; if it ever connects as another role, that role needs `BYPASSRLS` or explicit policies.
 5. Note the issuer (`https://<project-ref>.supabase.co/auth/v1`) for `AUTH_ISSUER` and the JWKS URL (`<issuer>/.well-known/jwks.json`) for `AUTH_JWKS_URL`. Projects still on the legacy shared secret can use `AUTH_JWT_SECRET` instead.
 
-### Vercel
+### Vercel (retired)
+
+> **Retired 2026-12-11.** The API is moving to AWS. Vercel deploys are stopped (the project's Git connection is removed) and the Vercel files are kept in [`graveyard/vercel/`](graveyard/vercel/README.md) under names nothing picks up. The steps below are kept for reference only.
 
 1. Create one Vercel project from this repo. `vercel.json` rewrites `/v1/(.*)` to the `api/index.ts` function and bundles `config/**`.
 2. Set environment variables per target, using the templates in `env/`:
@@ -454,7 +456,7 @@ Dev shares the staging project's database but is isolated in its own schema. Mig
 Safety guards, enforced at startup (a violation throws a `ConfigError` naming the variable):
 
 - `APP_ENV=dev`, `staging` and `prod` refuse a `DATABASE_URL` that points at a local host: `localhost` (also `localhost.` and `*.localhost`), any `127.0.0.0/8` address, `::1` in any spelling, `::`, IPv4-mapped loopback (`::ffff:127.0.0.1`), `0.0.0.0`, `host.docker.internal`, or an empty host (a Unix socket, `postgres:///db?host=/var/run/postgresql`). `APP_ENV=local` is unrestricted.
-- The Vercel entrypoint (`api/index.ts`) refuses `APP_ENV=local`.
+- (Retired) The Vercel entrypoint, now in `graveyard/vercel/`, refused `APP_ENV=local`.
 - `AUTH_LOCAL_KEY_FILE` is only allowed when `APP_ENV=local`, so self-signed local tokens can never be accepted elsewhere.
 - `AUTH_JWKS_URL` and `AUTH_JWT_SECRET` are mutually exclusive, and one of them is required outside local.
 - `AUTH_ADMIN_URL` and `AUTH_ADMIN_SERVICE_KEY` must be set together or not at all.
@@ -566,7 +568,9 @@ The API is configured for **one issuer** today. Multi-issuer support (`AUTH_ISSU
 4. Leave the **Data API** schemas as they are and never add `dev` to its exposed schemas. The API talks to Postgres directly and never uses the Data API; migration `003_enable_rls.sql` turns on row level security (no policies) and drops the `anon`/`authenticated` grants, so the anon key shipped in the app cannot read or write any table through `/rest/v1`. The API connects as the table owner (`postgres`), which bypasses RLS; if it ever connects as another role, that role needs `BYPASSRLS` or explicit policies.
 5. Note the issuer (`https://<project-ref>.supabase.co/auth/v1`) for `AUTH_ISSUER` and the JWKS URL (`<issuer>/.well-known/jwks.json`) for `AUTH_JWKS_URL`. Projects still on the legacy shared secret can use `AUTH_JWT_SECRET` instead.
 
-### Vercel
+### Vercel (retired)
+
+> **Retired 2026-12-11.** The API is moving to AWS. Vercel deploys are stopped (the project's Git connection is removed) and the Vercel files are kept in [`graveyard/vercel/`](graveyard/vercel/README.md) under names nothing picks up. The steps below are kept for reference only.
 
 1. Create one Vercel project from this repo. `vercel.json` rewrites `/v1/(.*)` to the `api/index.ts` function and bundles `config/**`.
 2. Set environment variables per target, using the templates in `env/`:
@@ -742,7 +746,7 @@ The last request, **Delete the account**, deletes the signed-in user and all the
 ## Project layout
 
 ```
-api/index.ts          Vercel entrypoint (thin adapter)
+graveyard/vercel/     retired Vercel files (inert, see its README)
 src/
   server.ts           local Node server (runs migrations when APP_ENV=local)
   app.ts              builds the Hono app from dependencies
