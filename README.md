@@ -243,6 +243,37 @@ The API is configured for **one issuer** today. Multi-issuer support (`AUTH_ISSU
 2. Run a one-off script that inserts `identities` rows (new issuer, new subject, existing `user_id`). No trip data moves.
 3. Remove the old issuer from config.
 
+## AWS account setup (SAM migration)
+
+One-time setup for the AWS account the SAM stack deploys to (`eu-north-1`).
+
+**Cost guardrails** (already in place in the account; managed in the Billing console, not in code):
+
+- `My Zero-Spend Budget`: emails as soon as actual spend passes $0.01 in a month.
+- `Free plan credits usage`: tracks usage before credits against the $120 Free plan credits (Dec 2026 to Jun 2027) and emails at 25%, 50%, 80% and 100%, plus a 100% forecast alert.
+- Cost Anomaly Detection: monitor `imontour-services` (per service) with a daily email for anomalies of $1 or more.
+- The account is on the Free plan: AWS stops the account instead of billing when credits or the 6 months run out. A budget only alerts and never stops spend. On the Paid plan, set a spend limit in AWS Settings to pause resources at a cap.
+- CloudWatch billing alarms are not used: the organization's SCPs block SNS in `us-east-1`, which those alarms need.
+
+**Deploy identity** ([`bootstrap.yaml`](bootstrap.yaml), stack `imontour-bootstrap`, deployed by hand once per account, termination protection on):
+
+- GitHub Actions OIDC provider. No access keys are stored anywhere.
+- `imontour-github-deploy`: assumed by GitHub Actions on pushes to `develop` and `v*` tags only. It can only run change sets on `imontour-api-*` stacks, write to the artifacts bucket, and pass the execution role to CloudFormation.
+- `imontour-cfn-execution`: the role CloudFormation uses (`sam deploy --role-arn`) to create Lambda, DynamoDB, API Gateway, Cognito, logs and `imontour-api-*` function roles.
+- An artifacts bucket that deletes objects after 30 days. Use it as `s3_bucket` in `samconfig.toml` instead of `resolve_s3`.
+
+```sh
+aws cloudformation deploy --stack-name imontour-bootstrap --template-file bootstrap.yaml \
+  --capabilities CAPABILITY_NAMED_IAM --region eu-north-1 \
+  --role-arn arn:aws:iam::<account-id>:role/imontour-bootstrap-cfn
+aws cloudformation describe-stacks --stack-name imontour-bootstrap --region eu-north-1 \
+  --query 'Stacks[0].Outputs'
+```
+
+CloudFormation runs this stack as `imontour-bootstrap-cfn`, a service role created by hand because it must exist before the stack. It can only manage the GitHub OIDC provider, the two roles above and `imontour-bootstrap-*` buckets. It is needed because the organization's sign-in sessions cannot be forwarded to CloudFormation ("security token included in the request is invalid").
+
+People sign in through IAM Identity Center (`aws configure sso`, profile `imontour`), never IAM users.
+
 ## Deploying
 
 ### Supabase (once per project: staging and prod)
