@@ -18,13 +18,13 @@ One short chat message touches 9 items in one transaction (`chat/2`):
 - two events
 - two event-log heads
 
-A transaction costs 2 WCU per item per KB, so one message costs about **18 WCU**, plus index writes if [ADR 0002](0002-dynamodb-sort-orders.md) adds an LSI: about 22 WCU with `ALL` projection.
+A transaction costs 2 WCU per item per KB, so one message costs about **18 WCU**, plus index writes if [ADR 0002](0002-dynamodb-sort-orders.md) adds an LSI: about 22 WCU with an LSI, whichever projection, since both memberships change `lsi1sk` on every send.
 
 Burst capacity absorbs single sends, but sustained throughput is low:
 - prod (15 WCU): about 0.8 messages a second
 - dev (5 WCU): one message every 4 seconds
 
-The existing guardrails (`infra/aws/guardrails.yaml`) already alarm on table read and write throttling and at 80% of capacity. A throttled request currently surfaces as a 500, because `src/adapters/http/errors.ts` has no mapping for it.
+The existing guardrails (`infra/aws/guardrails.yaml`) already alarm on table read and write throttling and at 80% of capacity. A throttled request probably surfaces as a 500, because `src/adapters/http/errors.ts` has no mapping for it.
 
 Prices are eu-north-1 list prices, read on 2026-12-11:
 - provisioned: about $0.51 per WCU a month
