@@ -16,7 +16,15 @@
  */
 
 import { BatchWriteItemCommand } from '@aws-sdk/client-dynamodb'
-import { GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
+import {
+  BatchGetCommand,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  ScanCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
 import type { DynamoDb } from '../../src/adapters/dynamo/client.js'
 
@@ -42,7 +50,13 @@ export class FakeDynamo {
    * `maxItemsPerRead` caps how many items one Query reads, like DynamoDB's 1 MB limit: the read
    * stops early and reports LastEvaluatedKey even if the caller's Limit is higher.
    */
-  constructor(private readonly options: { maxItemsPerRead?: number } = {}) {}
+  constructor(
+    private readonly options: {
+      maxItemsPerRead?: number
+      /** BatchGetItem reads at most this many keys per call and returns the rest as UnprocessedKeys. */
+      maxBatchGetKeys?: number
+    } = {},
+  ) {}
 
   /** The fake, typed as the client the adapters take. */
   get client(): DynamoDb {
@@ -120,6 +134,22 @@ export class FakeDynamo {
       const { page, lastKey } = this.paged(this.all(), input.ExclusiveStartKey as Key | undefined)
       return { Items: page.filter(filter).map((i) => structuredClone(i)), LastEvaluatedKey: lastKey }
     }
+    if (command instanceof UpdateCommand) return this.update(input)
+    if (command instanceof BatchGetCommand) {
+      const requests = input.RequestItems as Record<string, { Keys: Key[] }>
+      const responses: Record<string, Item[]> = {}
+      const unprocessed: Record<string, { Keys: Key[] }> = {}
+      for (const [table, { Keys }] of Object.entries(requests)) {
+        const cap = this.options.maxBatchGetKeys ?? Keys.length
+        // Missing keys are simply absent from the response, as in DynamoDB.
+        responses[table] = Keys.slice(0, cap).flatMap((k) => {
+          const item = this.get(k)
+          return item ? [structuredClone(item)] : []
+        })
+        if (Keys.length > cap) unprocessed[table] = { Keys: Keys.slice(cap) }
+      }
+      return { Responses: responses, UnprocessedKeys: unprocessed }
+    }
     if (command instanceof TransactWriteCommand) return this.transact(input)
     if (command instanceof BatchWriteItemCommand) {
       const requests = Object.values(input.RequestItems as Record<string, { DeleteRequest?: { Key: never } }[]>)
@@ -167,6 +197,45 @@ export class FakeDynamo {
     const page = items.slice(from, from + this.pageSize)
     const more = from + this.pageSize < items.length
     return { page, lastKey: more ? { pk: page.at(-1)!.pk, sk: page.at(-1)!.sk } : undefined }
+  }
+
+  /**
+   * UpdateItem for the trip repository's expressions: `SET a = :v, b = b + :v, ...` and a condition of
+   * `attribute_exists(pk)` with an optional `AND <attr> = :v`. Returns the new item for ReturnValues ALL_NEW.
+   */
+  private update(input: Record<string, unknown>) {
+    const key = input.Key as Key
+    const names = (input.ExpressionAttributeNames ?? {}) as Record<string, string>
+    const values = (input.ExpressionAttributeValues ?? {}) as Record<string, unknown>
+    const attr = (token: string) => names[token] ?? token
+    const item = this.get(key)
+    for (const clause of ((input.ConditionExpression as string | undefined) ?? '').split(' AND ').filter(Boolean)) {
+      const equals = /^(#?\w+) = (:\w+)$/.exec(clause)
+      const ok =
+        clause === 'attribute_exists(pk)'
+          ? item !== undefined
+          : equals
+            ? item !== undefined && item[attr(equals[1]!)] === values[equals[2]!]
+            : (() => {
+                throw new Error(`FakeDynamo: unsupported condition ${clause}`)
+              })()
+      if (!ok) {
+        throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' })
+      }
+    }
+    const expression = input.UpdateExpression as string
+    if (!expression.startsWith('SET ')) throw new Error(`FakeDynamo: unsupported update ${expression}`)
+    const next: Item = structuredClone(item ?? { ...key })
+    for (const assignment of expression.slice(4).split(', ')) {
+      const [, lhs, rhs] = /^(#?\w+) = (.+)$/.exec(assignment) ?? []
+      const add = /^(#?\w+) \+ (:\w+)$/.exec(rhs ?? '')
+      if (!lhs || !rhs) throw new Error(`FakeDynamo: unsupported update ${assignment}`)
+      next[attr(lhs)] = add
+        ? ((next[attr(add[1]!)] as number) ?? 0) + (values[add[2]!] as number)
+        : structuredClone(values[rhs])
+    }
+    this.items.set(keyOf(next), next)
+    return input.ReturnValues === 'ALL_NEW' ? { Attributes: structuredClone(next) } : {}
   }
 
   private transact(input: Record<string, unknown>) {
