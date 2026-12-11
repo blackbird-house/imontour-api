@@ -29,7 +29,9 @@ s3_bucket = "imontour-bootstrap-artifactsbucket-409yvxsvmswf"
 s3_prefix = "imontour-api"
 role_arn = "arn:aws:iam::534918083922:role/imontour-cfn-execution"
 capabilities = "CAPABILITY_IAM"
-parameter_overrides = "Stage=dev"
+# AppleAudiences: the app's bundle IDs; GoogleAudiences: its Google iOS OAuth client IDs
+# (comma-separated, owner fills in). Empty turns that sign-in method off.
+parameter_overrides = "Stage=dev AppleAudiences=\"\" GoogleAudiences=\"\""
 tags = "app=imontour env=dev"
 confirm_changeset = false
 fail_on_empty_changeset = false
@@ -48,7 +50,9 @@ s3_bucket = "imontour-bootstrap-artifactsbucket-phd7ogqaswmm"
 s3_prefix = "imontour-api"
 role_arn = "arn:aws:iam::201333676512:role/imontour-cfn-execution"
 capabilities = "CAPABILITY_IAM"
-parameter_overrides = "Stage=staging"
+# AppleAudiences: the app's bundle IDs; GoogleAudiences: its Google iOS OAuth client IDs
+# (comma-separated, owner fills in). Empty turns that sign-in method off.
+parameter_overrides = "Stage=staging AppleAudiences=\"\" GoogleAudiences=\"\""
 tags = "app=imontour env=staging"
 confirm_changeset = true
 fail_on_empty_changeset = false
@@ -67,7 +71,9 @@ s3_bucket = "imontour-bootstrap-artifactsbucket-7tmwpbi06uzm"
 s3_prefix = "imontour-api"
 role_arn = "arn:aws:iam::482089531118:role/imontour-cfn-execution"
 capabilities = "CAPABILITY_IAM"
-parameter_overrides = "Stage=prod"
+# AppleAudiences: the app's bundle IDs; GoogleAudiences: its Google iOS OAuth client IDs
+# (comma-separated, owner fills in). Empty turns that sign-in method off.
+parameter_overrides = "Stage=prod AppleAudiences=\"\" GoogleAudiences=\"\""
 tags = "app=imontour env=prod"
 confirm_changeset = true
 fail_on_empty_changeset = false

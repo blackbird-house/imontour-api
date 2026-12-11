@@ -39,6 +39,7 @@ $10/month cap in total (dev $2, staging $2, prod $6), so API Gateway HTTP API is
 | Creating the three projects, team members, MFA, the Free/Paid plan, spend limits, billing | AWS Settings | The new AWS experience has no API for these |
 | Clicking "Confirm subscription" in each alert email | Your inbox | AWS requires a human click for email subscriptions |
 | Creating Apple keys (Sign in with Apple, APNs) | Apple Developer portal | Apple issues them; their **values** then go into the SOPS files |
+| Enabling Sign in with Apple on each app ID; creating the Google iOS OAuth client per bundle ID | Apple Developer portal, Google Cloud console | Issued by Apple and Google; the resulting bundle IDs and client IDs go into `AppleAudiences`/`GoogleAudiences` |
 | The age private keys | Password manager, laptop, GitHub secrets | They decrypt everything, so they can't sit next to what they protect |
 | Retiring Supabase: disconnect its GitHub integration (the "Supabase Preview" check on PRs), then delete the Supabase project | Supabase dashboard (project > Integrations; project settings) | Supabase's GitHub app and projects are managed in its dashboard; nothing in this repo creates or removes them |
 | Signing in (`aws login`) | Browser | Short-lived sessions by design |

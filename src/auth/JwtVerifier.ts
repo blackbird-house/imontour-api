@@ -37,7 +37,8 @@ const ASYMMETRIC_ALGS = ['ES256', 'RS256', 'EdDSA']
 const MAX_SUBJECT_LENGTH = 255
 const MAX_EMAIL_LENGTH = 320
 
-function isKeyFetchFailure(err: unknown): boolean {
+/** True when a JWKS key lookup failed for a reason other than a bad token (network, timeout, invalid key set). */
+export function isKeyFetchFailure(err: unknown): boolean {
   if (!(err instanceof errors.JOSEError)) return true
   return err instanceof errors.JWKSTimeout || err instanceof errors.JWKSInvalid || err.code === errors.JOSEError.code
 }

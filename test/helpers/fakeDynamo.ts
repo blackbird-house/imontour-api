@@ -55,6 +55,9 @@ export class FakeDynamo {
       return { Item: item ? structuredClone(item) : undefined }
     }
     if (command instanceof PutCommand) {
+      if (input.ConditionExpression === 'attribute_not_exists(pk)' && this.items.has(keyOf(input.Item as Item))) {
+        throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' })
+      }
       this.items.set(keyOf(input.Item as Item), structuredClone(input.Item as Item))
       return {}
     }
