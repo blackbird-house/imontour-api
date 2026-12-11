@@ -70,8 +70,22 @@ export class FakeDynamo {
         items = this.all()
           .filter((i) => i.pk === values[':pk'])
           .sort((a, b) => a.sk.localeCompare(b.sk))
+      } else if (!input.IndexName && input.KeyConditionExpression === 'pk = :pk AND begins_with(sk, :prefix)') {
+        items = this.all()
+          .filter((i) => i.pk === values[':pk'] && i.sk.startsWith(values[':prefix']!))
+          .sort((a, b) => a.sk.localeCompare(b.sk))
       } else {
         throw new Error('FakeDynamo: unsupported query')
+      }
+      // Like DynamoDB: start after ExclusiveStartKey, stop after Limit items and then report the
+      // key of the last item read as LastEvaluatedKey (even when nothing is left after it).
+      const start = input.ExclusiveStartKey as Key | undefined
+      if (start) items = items.filter((i) => i.sk.localeCompare(start.sk) > 0)
+      const limit = input.Limit as number | undefined
+      if (limit !== undefined && items.length > limit) {
+        const read = items.slice(0, limit)
+        const last = read[read.length - 1]!
+        return { Items: read.map((i) => structuredClone(i)), LastEvaluatedKey: { pk: last.pk, sk: last.sk } }
       }
       return { Items: items.map((i) => structuredClone(i)) }
     }

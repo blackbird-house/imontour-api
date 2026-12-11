@@ -54,13 +54,16 @@ export class DynamoTripRepository implements TripRepository {
       }),
     )
 
+    // Query returned up to limit + 1 items in key order. The extra one only tells us there is more;
+    // the cursor is the key of the last item we return, so the next page starts right after it.
     const items = (result.Items ?? []) as TripItem[]
-    items.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
-
-    const page = items.slice(0, limit)
     const hasMore = items.length > limit
-    const nextCursor =
-      hasMore && result.LastEvaluatedKey ? encodeCursor(result.LastEvaluatedKey as Record<string, unknown>) : null
+    const pageItems = items.slice(0, limit)
+    const last = pageItems[pageItems.length - 1]
+    const nextCursor = hasMore && last ? encodeCursor({ pk: last.pk, sk: last.sk }) : null
+
+    // Order within the page is unchanged (newest first); ordering across pages is a separate bug.
+    const page = [...pageItems].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
 
     return {
       items: page.map((i) =>
