@@ -408,7 +408,7 @@ Three long-lived branches, promoted in one direction:
 | `staging` | what is being prepared for release | pull requests from `develop` |
 | `main` | released code only, every release is tagged `vX.Y.Z` | pull requests from `staging` |
 
-1. **Start every piece of work from `develop`:** `git switch develop && git pull && git switch -c <type>/<short-name>`. Never branch from `main` or `staging`.
+1. **Start every piece of work from `develop`:** `git switch develop && git pull && git switch -c <type>/<short-name>`. Never branch from `main` or `staging`, and never commit on `develop`, `staging` or `main` themselves, not even locally. Big pieces of work get an epic first: a branch `epic/<name>` from `develop` plus a Task Master tag `<name>` for its tasks. The epic's feature branches start from `epic/<name>` and open their pull requests into it; one pull request takes the finished epic into `develop`.
 2. **Open the pull request into `develop`.** Do not merge without review.
 3. **Promote:** open a pull request from `develop` into `staging` when you want to test the combined work there.
 4. **Release:** when `staging` is ready, open a pull request from `staging` into `main`, merge it, then tag that `main` commit (`git tag vX.Y.Z && git push origin vX.Y.Z`) and publish the release.
