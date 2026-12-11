@@ -36,7 +36,7 @@ Everything there applies here. This file only adds what is specific to this repo
 
 - **Three long-lived branches.** The flow is `develop` → `staging` → `main`, not `develop` → `main`. Promotions (`develop` into `staging`, `staging` into `main`) are the user's, by PR with a merge commit. Autopilot never targets `staging` or `main`.
 - **Never commit on `develop`, `staging`, `main` or an `epic/*` branch, not even locally.** Before the first edit of any task, run `git branch --show-current`, and branch first if it names one of those. Check again before every commit. Name the branch in every report about commits, read from `git branch --show-current`, never from memory.
-- **Every pushed branch has a PR.** Open the epic PR as a draft as soon as the epic is pushed, with its remaining tasks as a checklist. When the last task is done, fill in the test run and evidence, mark it ready, and tell the user.
+- **Every pushed branch has a PR, opened ready for review, never as a draft, except an epic** (the user's call, 2026-12-11). An epic branch gets no PR while it has open tasks: open `epic/<tag>` into `develop` only when its last task has merged, with the full test run, SHA and evidence in the body, and tell the user it is ready. Until then, track what is left in Task Master, not in a PR.
 
 ## Project overview
 
