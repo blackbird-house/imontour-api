@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { createApp, type AppDeps } from '../../src/adapters/hono/App.js'
 import type { PushDeps } from '../../src/adapters/hono/routes/devices.js'
+import type { AppleTokenRevoker } from '../../src/application/ports/AppleTokenRevoker.js'
 import type { IdentityProviderAdmin } from '../../src/application/ports/IdentityProviderAdmin.js'
 import { UnauthorizedError } from '../../src/application/ports/IdentityVerifier.js'
 import { MAX_DEVICES_PER_USER, type Device, type DeviceInput } from '../../src/domain/devices/Device.js'
@@ -12,7 +13,7 @@ import type { DeviceRepository } from '../../src/application/devices/DeviceRepos
 import type { PushMessage, PushResult, PushTarget } from '../../src/domain/devices/Push.js'
 import type { Identity, User } from '../../src/domain/users/User.js'
 import type { UserRepository } from '../../src/application/users/UserRepository.js'
-import { UserService } from '../../src/application/users/UserService.js'
+import { createUserUseCases } from '../../src/application/users/UserUseCases.js'
 import { createTripUseCases } from '../../src/application/trips/TripUseCases.js'
 import { randomIds } from '../../src/adapters/system/randomIds.js'
 import { systemClock } from '../../src/adapters/system/systemClock.js'
@@ -66,6 +67,8 @@ export type MemoryAppOptions = {
   issuer?: string
   /** Provider-side cleanup on account deletion (default: does nothing). */
   identityAdmin?: IdentityProviderAdmin
+  /** Sign in with Apple revocation on account deletion (default: does nothing). */
+  appleRevoker?: AppleTokenRevoker
 }
 
 export function createMemoryApp(options: MemoryAppOptions = {}) {
@@ -79,10 +82,10 @@ export function createMemoryApp(options: MemoryAppOptions = {}) {
     async get(id) {
       return users.get(id) ?? null
     },
-    async update(id, patch) {
+    async update(id, patch, updatedAt) {
       const u = users.get(id)
       if (!u) return null
-      const next = { ...u, ...patch, updatedAt: new Date().toISOString() }
+      const next = { ...u, ...patch, updatedAt: updatedAt.toISOString() }
       users.set(id, next)
       return next
     },
@@ -118,8 +121,13 @@ export function createMemoryApp(options: MemoryAppOptions = {}) {
   const unused = new Proxy({}, { get: () => () => Promise.reject(new Error('not used in this test')) }) as never
   const deps: AppDeps = {
     trips: createTripUseCases({ trips, clock: systemClock, ids: randomIds }),
-    userService: new UserService(userRepo),
-    userExports: unused,
+    users: createUserUseCases({
+      users: userRepo,
+      identityAdmin: options.identityAdmin ?? { async deleteIdentity() {} },
+      appleRevoker: options.appleRevoker ?? { async revoke() {} },
+      clock: systemClock,
+    }),
+    exportUserData: unused,
     verifier: {
       async verify(token) {
         if (!token.startsWith('test:')) throw new UnauthorizedError()
@@ -137,8 +145,6 @@ export function createMemoryApp(options: MemoryAppOptions = {}) {
         return id
       },
     },
-    identityAdmin: options.identityAdmin ?? { async deleteIdentity() {} },
-    appleRevoker: { async revoke() {} },
     health: unused,
     remoteConfig: unused,
     devices,

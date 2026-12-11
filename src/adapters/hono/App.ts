@@ -8,15 +8,13 @@ import { bodyLimit } from 'hono/body-limit'
 import { logger } from 'hono/logger'
 import { requestId } from 'hono/request-id'
 import { MAX_BODY_BYTES } from '../http/body.js'
-import type { AppleTokenRevoker } from '../../application/ports/AppleTokenRevoker.js'
-import type { IdentityProviderAdmin } from '../../application/ports/IdentityProviderAdmin.js'
 import type { IdentityVerifier } from '../../application/ports/IdentityVerifier.js'
 import type { RemoteConfigSource } from '../../application/ports/RemoteConfigSource.js'
 import type { HealthCheck } from '../../application/ports/HealthCheck.js'
 import type { IdentityRepository } from '../../application/users/IdentityRepository.js'
 import type { TripUseCases } from '../../application/trips/TripUseCases.js'
-import type { UserService } from '../../application/users/UserService.js'
-import type { UserExportReader } from '../../application/admin/UserExportReader.js'
+import type { UserUseCases } from '../../application/users/UserUseCases.js'
+import type { ExportUserData } from '../../application/admin/ExportUserData.js'
 import type { DeviceRepository } from '../../application/devices/DeviceRepository.js'
 import { errorHandler, payloadTooLarge } from './http/errors.js'
 import { validationHook } from './http/validation.js'
@@ -32,12 +30,10 @@ export { MAX_BODY_BYTES }
 
 export type AppDeps = {
   trips: TripUseCases
-  userService: UserService
-  userExports: UserExportReader
+  users: UserUseCases
+  exportUserData: ExportUserData
   verifier: IdentityVerifier
   identityRepo: IdentityRepository
-  identityAdmin: IdentityProviderAdmin
-  appleRevoker: AppleTokenRevoker
   health: HealthCheck
   remoteConfig: RemoteConfigSource
   devices: DeviceRepository
@@ -77,10 +73,10 @@ export function createApp(
 
   app.route('/v1', configRoute(deps.remoteConfig))
   app.route('/v1', healthRoute(deps.health))
-  if (deps.adminApiKey) app.route('/v1/admin', adminRoutes(deps.userExports, deps.adminApiKey))
+  if (deps.adminApiKey) app.route('/v1/admin', adminRoutes(deps.exportUserData, deps.adminApiKey))
 
   registerTripRoutes(app, deps.trips)
-  registerMeRoutes(app, deps.userService, deps.identityAdmin, deps.appleRevoker)
+  registerMeRoutes(app, deps.users)
   registerDeviceRoutes(app, deps.devices, deps.push)
 
   return app

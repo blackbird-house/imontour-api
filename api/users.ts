@@ -6,7 +6,7 @@
  *
  * Bootstraps only the deps this domain needs:
  *   - DynamoUserRepository + DynamoDeviceRepository
- *   - UserService
+ *   - the user use cases (GetMe, UpdateMe, DeleteAccount), with the system clock
  *   - JwtVerifier + DynamoIdentityRepository (auth)
  *   - CognitoIdentityProviderAdmin (when USER_POOL_ID is set; a no-op otherwise), AppleIdTokenRevoker
  */
@@ -19,7 +19,8 @@ import { loadConfig } from '../src/env.js'
 import { createDynamoClient } from '../src/adapters/dynamo/client.js'
 import { DynamoUserRepository } from '../src/adapters/dynamo/DynamoUserRepository.js'
 import { DynamoIdentityRepository } from '../src/adapters/dynamo/DynamoIdentityRepository.js'
-import { UserService } from '../src/application/users/UserService.js'
+import { createUserUseCases } from '../src/application/users/UserUseCases.js'
+import { systemClock } from '../src/adapters/system/systemClock.js'
 import { JwtVerifier } from '../src/adapters/auth/JwtVerifier.js'
 import { createIdentityProviderAdmin } from '../src/adapters/auth/CognitoIdentityProviderAdmin.js'
 import { AppleIdTokenRevoker, NoopAppleTokenRevoker } from '../src/adapters/auth/AppleIdTokenRevoker.js'
@@ -40,10 +41,10 @@ function buildApp() {
   const userRepo = new DynamoUserRepository(db, table)
   const identityRepo = new DynamoIdentityRepository(db, table)
   const verifier = new JwtVerifier(config.auth)
-  const userService = new UserService(userRepo)
   // DELETE /v1/me also deletes the Cognito user (USER_POOL_ID comes from template.yaml).
   const identityAdmin = createIdentityProviderAdmin(config.userPoolId)
   const appleRevoker = config.apple ? new AppleIdTokenRevoker(config.apple) : new NoopAppleTokenRevoker()
+  const users = createUserUseCases({ users: userRepo, identityAdmin, appleRevoker, clock: systemClock })
 
   const app = new OpenAPIHono<{ Variables: AuthVariables }>({ defaultHook: validationHook })
   app.use(requestId())
@@ -66,7 +67,7 @@ function buildApp() {
     scheme: 'bearer',
     bearerFormat: 'JWT',
   })
-  registerMeRoutes(app, userService, identityAdmin, appleRevoker)
+  registerMeRoutes(app, users)
   registerDeviceRoutes(app, new DynamoDeviceRepository(db, table), {
     sender: config.apns ? createApnsSender(config.apns) : null,
     topics: config.apns?.topics ?? null,

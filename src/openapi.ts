@@ -21,12 +21,10 @@ export function buildOpenApiDocument(): object {
   // adminApiKey only switches the admin routes on; they are not part of the published document.
   const app = createApp({
     trips: deps,
-    userService: deps,
-    userExports: deps,
+    users: deps,
+    exportUserData: deps,
     verifier: deps,
     identityRepo: deps,
-    identityAdmin: deps,
-    appleRevoker: deps,
     health: deps,
     remoteConfig: deps,
     devices: deps,

@@ -1,5 +1,5 @@
 /**
- * DynamoDB adapter for UserRepository.
+ * DynamoDB adapter for the UserRepository port.
  */
 
 import { BatchWriteItemCommand, type WriteRequest } from '@aws-sdk/client-dynamodb'
@@ -59,9 +59,9 @@ export class DynamoUserRepository implements UserRepository {
     return result.Item ? itemToUser(result.Item as UserItem) : null
   }
 
-  async update(userId: string, patch: UpdateUserInput): Promise<User | null> {
+  async update(userId: string, patch: UpdateUserInput, updatedAt: Date): Promise<User | null> {
     const setParts: string[] = ['updatedAt = :now']
-    const values: Record<string, unknown> = { ':now': new Date().toISOString() }
+    const values: Record<string, unknown> = { ':now': updatedAt.toISOString() }
 
     if (patch.displayName !== undefined) {
       setParts.push('displayName = :dn')
