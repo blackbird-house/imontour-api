@@ -9,6 +9,8 @@
  *   pk=USER#<userId>  sk=TRIP#<tripId>          → trip document
  *   pk=USER#<userId>  sk=DEVICE#<installId>     → device record
  *   pk=INSTALL#<installId>  sk=OWNER            → which user holds a device (moved on re-register)
+ *   pk=USEDTOKEN#<sha256>  sk=USED              → a provider ID token already used to sign in; written
+ *                                                 with attribute_not_exists(pk), removed by TTL (expiresAt)
  *
  * Identities are resolved with a strongly consistent GetItem on the IDENTITY#…/OWNER item. No code
  * reads GSI1 (gsi1pk, gsi1sk) any more.
@@ -39,4 +41,6 @@ export const tableKeys = {
   installPk: (installId: string) => `INSTALL#${installId}`,
   identityOwnerPk: (issuer: string, subject: string) => `IDENTITY#${issuer}#${subject}`,
   ownerSk: () => 'OWNER',
+  usedTokenPk: (tokenHash: string) => `USEDTOKEN#${tokenHash}`,
+  usedTokenSk: () => 'USED',
 }

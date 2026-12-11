@@ -48,13 +48,20 @@ describe('template.yaml: native sign-in', () => {
     expect(client.ReadAttributes).toEqual(['email', 'email_verified'])
   })
 
-  it('defines the trigger function with a 5 s timeout, no extra permissions, and Cognito allowed to invoke it', () => {
+  it('defines the trigger function with a 5 s timeout, put-only table access, and Cognito allowed to invoke it', () => {
     const fn = res.AuthTriggersFunction!.Properties
     expect(fn.Timeout).toBe(5)
-    expect(fn.Policies).toBeUndefined()
+    // Single-use tokens: one conditional PutItem per sign-in, nothing else.
+    expect(fn.Policies).toEqual([
+      { Statement: [{ Effect: 'Allow', Action: ['dynamodb:PutItem'], Resource: { GetAtt: 'Table.Arn' } }] },
+    ])
     expect(res.AuthTriggersPermission!.Properties.Principal).toBe('cognito-idp.amazonaws.com')
     expect(res.AuthTriggersPermission!.Properties.SourceArn).toEqual({ GetAtt: 'UserPool.Arn' })
     expect(template.Parameters.AppleAudiences).toBeDefined()
     expect(template.Parameters.GoogleAudiences).toBeDefined()
+  })
+
+  it('expires used-token records with the table TTL on expiresAt', () => {
+    expect(res.Table!.Properties.TimeToLiveSpecification).toEqual({ AttributeName: 'expiresAt', Enabled: true })
   })
 })

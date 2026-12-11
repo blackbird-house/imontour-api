@@ -113,6 +113,11 @@ Resources:
         - { AttributeName: sk, KeyType: RANGE }
       # No secondary index: sign-ins resolve users with a consistent GetItem on
       # the identity's owner item (pk=IDENTITY#<issuer>#<subject>, sk=OWNER).
+      # TTL (free) removes used sign-in token records (pk=USEDTOKEN#…) once
+      # expiresAt has passed; no other item sets it.
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
       DeletionProtectionEnabled: !If [IsProtected, true, false]
       Tags:
         - { Key: app, Value: imontour }
@@ -342,8 +347,9 @@ Resources:
 
   # Cognito triggers for native Sign in with Apple and Google: pre sign-up and
   # the three custom-auth challenge steps. Verifies provider ID tokens against
-  # Apple's and Google's public keys; needs no AWS permission. Cognito waits at
-  # most 5 seconds for a trigger.
+  # Apple's and Google's public keys, then makes each token single-use with one
+  # conditional PutItem (a hash of the token, removed by TTL after 15 minutes).
+  # Cognito waits at most 5 seconds for a trigger.
   AuthTriggersFunction:
     Type: AWS::Serverless::Function
     Metadata:
@@ -365,6 +371,11 @@ Resources:
       Timeout: 5
       LoggingConfig:
         LogGroup: !Ref AuthTriggersLogs
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem]
+              Resource: !GetAtt Table.Arn
       Environment:
         Variables:
           APPLE_AUDIENCES: !Ref AppleAudiences

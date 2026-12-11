@@ -2,7 +2,8 @@
  * Cognito Lambda triggers for native Sign in with Apple and Google (custom auth).
  * The app signs in natively, then proves the account to Cognito with the provider's ID token:
  * - pre sign-up: only the owner of `apple_<sub>` / `google_<sub>` can create that user;
- * - define / create / verify auth challenge: one challenge, answered with a fresh provider token.
+ * - define / create / verify auth challenge: one challenge, answered with a fresh provider token,
+ *   which is then used up (UsedTokenStore), so a leaked token can't be replayed.
  * Design: docs/superpowers/specs/2026-12-11-native-social-sign-in-design.md.
  */
 
@@ -13,6 +14,9 @@ import {
   parseUsername,
   type ProviderIdentity,
 } from '../auth/ProviderTokenVerifier.js'
+import type { UsedTokenStore } from '../auth/UsedTokenStore.js'
+import { createDynamoClient } from '../infrastructure/dynamo/client.js'
+import { DynamoUsedTokenStore } from '../infrastructure/dynamo/DynamoUsedTokenStore.js'
 
 /** The fields of the Cognito trigger events this handler reads and writes. */
 export type CognitoTriggerEvent = {
@@ -72,7 +76,20 @@ async function identityFor(
   }
 }
 
-export function createHandler(verifier: ProviderTokenVerifier) {
+/** True when the token has not signed in before. A store failure fails the sign-in (closed). */
+async function firstUse(usedTokens: UsedTokenStore, token: string): Promise<boolean> {
+  let first: boolean
+  try {
+    first = await usedTokens.claim(token)
+  } catch (err) {
+    console.error('auth trigger: used-token store unavailable')
+    throw new Error(FAILED, { cause: err })
+  }
+  if (!first) console.warn('auth trigger: provider token already used')
+  return first
+}
+
+export function createHandler(verifier: ProviderTokenVerifier, usedTokens: UsedTokenStore) {
   return async (event: CognitoTriggerEvent): Promise<CognitoTriggerEvent> => {
     const { request, response } = event
     switch (event.triggerSource) {
@@ -108,9 +125,13 @@ export function createHandler(verifier: ProviderTokenVerifier) {
         response.privateChallengeParameters = {}
         response.challengeMetadata = 'PROVIDER_TOKEN'
         return event
-      case 'VerifyAuthChallengeResponse_Authentication':
-        response.answerCorrect = (await identityFor(verifier, event.userName, request.challengeAnswer)) !== null
+      case 'VerifyAuthChallengeResponse_Authentication': {
+        const token = request.challengeAnswer
+        const valid = (await identityFor(verifier, event.userName, token)) !== null
+        // Sign-up does not use the token up: the app answers this challenge with the same one.
+        response.answerCorrect = valid && (await firstUse(usedTokens, token!))
         return event
+      }
       default:
         if (event.triggerSource.startsWith('PreSignUp_')) reject(`${event.triggerSource} not allowed`)
         return event
@@ -130,4 +151,5 @@ export const handler = createHandler(
     appleAudiences: audiences(process.env.APPLE_AUDIENCES),
     googleAudiences: audiences(process.env.GOOGLE_AUDIENCES),
   }),
+  new DynamoUsedTokenStore(createDynamoClient(), process.env.DYNAMODB_TABLE ?? ''),
 )

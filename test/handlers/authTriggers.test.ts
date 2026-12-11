@@ -2,6 +2,7 @@ import { SignJWT, generateKeyPair, type CryptoKey } from 'jose'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ProviderTokenVerifier } from '../../src/auth/ProviderTokenVerifier.js'
 import { createHandler, type CognitoTriggerEvent } from '../../src/handlers/authTriggers.js'
+import type { UsedTokenStore } from '../../src/auth/UsedTokenStore.js'
 
 const APPLE_AUD = 'com.example.imontour'
 const GOOGLE_AUD = '123-abc.apps.googleusercontent.com'
@@ -38,13 +39,27 @@ function googleToken(sub = SUB): Promise<string> {
     .sign(privateKey)
 }
 
-function makeHandler(appleKey: () => Promise<CryptoKey> = async () => publicKey) {
+/** In-memory UsedTokenStore: first claim of a token wins. */
+class MemoryUsedTokens implements UsedTokenStore {
+  readonly seen = new Set<string>()
+  async claim(token: string): Promise<boolean> {
+    if (this.seen.has(token)) return false
+    this.seen.add(token)
+    return true
+  }
+}
+
+function makeHandler(
+  appleKey: () => Promise<CryptoKey> = async () => publicKey,
+  usedTokens: UsedTokenStore = new MemoryUsedTokens(),
+) {
   return createHandler(
     new ProviderTokenVerifier({
       appleAudiences: [APPLE_AUD],
       googleAudiences: [GOOGLE_AUD],
       keys: { apple: appleKey, google: async () => publicKey },
     }),
+    usedTokens,
   )
 }
 
@@ -194,6 +209,38 @@ describe('verify auth challenge response', () => {
       .setExpirationTime(now - 120)
       .sign(privateKey)
     expect((await verify(`apple_${SUB}`, expired)).response.answerCorrect).toBe(false)
+  })
+})
+
+describe('single-use tokens', () => {
+  const verifyEvent = (token: string) =>
+    event('VerifyAuthChallengeResponse_Authentication', `apple_${SUB}`, { challengeAnswer: token })
+
+  it('refuses a token that was already used to sign in', async () => {
+    const h = makeHandler()
+    const token = await appleToken()
+    expect((await h(verifyEvent(token))).response.answerCorrect).toBe(true)
+    expect((await h(verifyEvent(token))).response.answerCorrect).toBe(false)
+  })
+
+  it('does not use up the token at sign-up, so the same token can then sign in once', async () => {
+    const used = new MemoryUsedTokens()
+    const h = makeHandler(undefined, used)
+    const token = await appleToken()
+    await h(signUp(`apple_${SUB}`, token))
+    expect(used.seen.size).toBe(0)
+    expect((await h(verifyEvent(token))).response.answerCorrect).toBe(true)
+  })
+
+  it('does not record a token that failed verification', async () => {
+    const used = new MemoryUsedTokens()
+    await makeHandler(undefined, used)(verifyEvent(await appleToken({}, 'someone.else')))
+    expect(used.seen.size).toBe(0)
+  })
+
+  it('fails closed with the generic error when the store is unavailable', async () => {
+    const broken: UsedTokenStore = { claim: () => Promise.reject(new Error('throttled')) }
+    await expect(makeHandler(undefined, broken)(verifyEvent(await appleToken()))).rejects.toThrow('Sign-in failed')
   })
 })
 
