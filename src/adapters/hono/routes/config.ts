@@ -1,5 +1,5 @@
 import { OpenAPIHono, type z } from '@hono/zod-openapi'
-import type { RemoteConfigPort } from '../../../application/ports/RemoteConfigSource.js'
+import type { RemoteConfigSource } from '../../../application/ports/RemoteConfigSource.js'
 import { getConfig, type remoteConfigSchema } from '../contract/config.js'
 
 function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
@@ -10,7 +10,7 @@ function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
   })
 }
 
-export function configRoute(port: RemoteConfigPort): OpenAPIHono {
+export function configRoute(port: RemoteConfigSource): OpenAPIHono {
   const app = new OpenAPIHono()
   app.openapi(getConfig, async (c) => {
     const { body, etag } = await port.get()

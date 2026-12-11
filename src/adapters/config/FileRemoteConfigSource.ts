@@ -1,13 +1,13 @@
 /**
- * File-system adapter for RemoteConfigPort.
+ * File-system adapter for RemoteConfigSource.
  * Reads and parses the config file on every call; edits apply without a restart.
  */
 
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import type { RemoteConfigPort } from '../../application/ports/RemoteConfigSource.js'
+import type { RemoteConfigSource } from '../../application/ports/RemoteConfigSource.js'
 
-export class FileRemoteConfigAdapter implements RemoteConfigPort {
+export class FileRemoteConfigSource implements RemoteConfigSource {
   constructor(private readonly filePath: string) {}
 
   async get(): Promise<{ body: unknown; etag: string }> {

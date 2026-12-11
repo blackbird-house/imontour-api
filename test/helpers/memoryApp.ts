@@ -114,7 +114,7 @@ export function createMemoryApp(options: MemoryAppOptions = {}) {
   const deps: AppDeps = {
     tripService: unused,
     userService: new UserService(userRepo),
-    exportService: unused,
+    userExports: unused,
     verifier: {
       async verify(token) {
         if (!token.startsWith('test:')) throw new UnauthorizedError()

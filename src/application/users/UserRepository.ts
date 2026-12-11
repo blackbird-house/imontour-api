@@ -1,4 +1,4 @@
-/** Port: persistence contract for users. */
+/** Driven port: persistence contract for users. */
 
 import type { Identity, UpdateUserInput, User } from '../../domain/users/User.js'
 

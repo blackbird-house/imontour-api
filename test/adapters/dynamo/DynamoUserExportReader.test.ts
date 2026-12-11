@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DynamoExportService } from '../../../src/adapters/dynamo/DynamoExportService.js'
+import { DynamoUserExportReader } from '../../../src/adapters/dynamo/DynamoUserExportReader.js'
 import { FakeDynamo } from '../../helpers/fakeDynamo.js'
 
 const TABLE = 'imontour-test'
 const EMAIL = 'ana@example.com'
 
 let db: FakeDynamo
-let service: DynamoExportService
+let service: DynamoUserExportReader
 
 const profile = (userId: string, email = EMAIL) => ({
   pk: `USER#${userId}`,
@@ -34,10 +34,10 @@ const put = (...items: (Record<string, unknown> & { pk: string; sk: string })[])
 
 beforeEach(() => {
   db = new FakeDynamo()
-  service = new DynamoExportService(db.client, TABLE)
+  service = new DynamoUserExportReader(db.client, TABLE)
 })
 
-describe('DynamoExportService', () => {
+describe('DynamoUserExportReader', () => {
   it('exports a user with identity, trips and devices, and reads them with a Query, not a table scan', async () => {
     put(
       profile('u1'),

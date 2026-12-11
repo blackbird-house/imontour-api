@@ -1,6 +1,7 @@
 import http2 from 'node:http2'
 import { SignJWT, importPKCS8 } from 'jose'
-import type { PushMessage, PushResult, PushSender, PushTarget } from '../../domain/devices/Push.js'
+import type { PushSender } from '../../application/ports/PushSender.js'
+import type { PushMessage, PushResult, PushTarget } from '../../domain/devices/Push.js'
 
 export type ApnsConfig = {
   /** Apple Developer team id (10 characters). */

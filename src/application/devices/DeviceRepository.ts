@@ -1,4 +1,4 @@
-/** Port: persistence contract for push notification devices. */
+/** Driven port: persistence contract for push notification devices. */
 
 import type { Device, DeviceInput } from '../../domain/devices/Device.js'
 import type { PushTarget } from '../../domain/devices/Push.js'

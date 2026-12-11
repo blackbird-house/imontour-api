@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DynamoIdentityRepository } from '../../../src/adapters/dynamo/DynamoIdentityRepository.js'
-import { DynamoExportService } from '../../../src/adapters/dynamo/DynamoExportService.js'
+import { DynamoUserExportReader } from '../../../src/adapters/dynamo/DynamoUserExportReader.js'
 import { DynamoUserRepository } from '../../../src/adapters/dynamo/DynamoUserRepository.js'
 import { tableKeys } from '../../../src/adapters/dynamo/client.js'
 import { FakeDynamo } from '../../helpers/fakeDynamo.js'
@@ -113,12 +113,12 @@ describe('DynamoUserRepository.remove and the identity owner item', () => {
   })
 })
 
-describe('DynamoExportService and the identity owner item', () => {
+describe('DynamoUserExportReader and the identity owner item', () => {
   it('exports the identity once and nothing from the owner item', async () => {
     const subject = randomUUID()
     const userId = await identities.resolveUserId({ issuer: ISSUER, subject, email: 'export@example.com' })
 
-    const exports = await new DynamoExportService(db.client, TABLE).findByEmail('export@example.com')
+    const exports = await new DynamoUserExportReader(db.client, TABLE).findByEmail('export@example.com')
     expect(exports).toHaveLength(1)
     expect(exports[0]).toMatchObject({ user: { id: userId }, identities: [{ issuer: ISSUER, subject }] })
   })

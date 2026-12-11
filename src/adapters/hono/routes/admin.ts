@@ -9,7 +9,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { HttpApiError, payloadTooLarge } from '../http/errors.js'
 import { UnauthorizedError } from '../../../application/ports/IdentityVerifier.js'
-import type { ExportService } from '../../../application/admin/UserExportReader.js'
+import type { UserExportReader } from '../../../application/admin/UserExportReader.js'
 
 function sameSecret(given: string, expected: string): boolean {
   const digest = (v: string) => createHash('sha256').update(v).digest()
@@ -18,7 +18,7 @@ function sameSecret(given: string, expected: string): boolean {
 
 const exportRequest = z.object({ email: z.string().trim().min(3).max(320) })
 
-export function adminRoutes(exporter: ExportService, apiKey: string): Hono {
+export function adminRoutes(exporter: UserExportReader, apiKey: string): Hono {
   const app = new Hono()
 
   app.use('*', async (c, next) => {

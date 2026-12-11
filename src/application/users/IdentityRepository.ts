@@ -1,4 +1,4 @@
-/** Port: maps a provider identity (issuer + subject) to our own userId, creating on first sight. */
+/** Driven port: maps a provider identity (issuer + subject) to our own userId, creating on first sight. */
 
 import type { Identity } from '../../domain/users/User.js'
 

@@ -1,11 +1,11 @@
 /**
- * DynamoDB adapter for ExportService.
+ * DynamoDB adapter for UserExportReader.
  * A user's data is one Query on pk = USER#<id>, followed to the last page. The email lookup is a
  * Scan filtered on email (admin use, low frequency), also followed to the last page.
  */
 
 import { QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb'
-import type { ExportService, UserExport } from '../../application/admin/UserExportReader.js'
+import type { UserExportReader, UserExport } from '../../application/admin/UserExportReader.js'
 import type { Destination } from '../../domain/trips/Trip.js'
 import { tableKeys, type DynamoDb } from './client.js'
 import { toDevice } from './DynamoDeviceRepository.js'
@@ -33,7 +33,7 @@ type TripItem = {
   updatedAt: string
 }
 
-export class DynamoExportService implements ExportService {
+export class DynamoUserExportReader implements UserExportReader {
   constructor(
     private readonly db: DynamoDb,
     private readonly tableName: string,

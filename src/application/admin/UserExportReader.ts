@@ -1,5 +1,5 @@
 /**
- * Port: data-export for operator access requests (GDPR etc.).
+ * Driven port: reads everything stored about a user for an operator access request (GDPR etc.).
  * Returns everything stored about a user, found by email.
  */
 
@@ -29,6 +29,6 @@ export type UserExport = {
   devices: (Device & { installId: string })[]
 }
 
-export interface ExportService {
+export interface UserExportReader {
   findByEmail(email: string): Promise<UserExport[]>
 }

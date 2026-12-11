@@ -22,7 +22,7 @@ export function buildOpenApiDocument(): object {
   const app = createApp({
     tripService: deps,
     userService: deps,
-    exportService: deps,
+    userExports: deps,
     verifier: deps,
     identityRepo: deps,
     identityAdmin: deps,

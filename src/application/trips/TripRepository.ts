@@ -1,6 +1,5 @@
 /**
- * Port: persistence contract for trips.
- * Infrastructure implements this; application and domain depend only on this interface.
+ * Driven port: persistence contract for trips. Implemented by adapters/dynamo/DynamoTripRepository.
  */
 
 import type { Cursor, Page } from '../shared/Page.js'

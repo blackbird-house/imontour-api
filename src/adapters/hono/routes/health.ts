@@ -1,10 +1,10 @@
 import { OpenAPIHono } from '@hono/zod-openapi'
-import type { HealthPort } from '../../../application/ports/HealthCheck.js'
+import type { HealthCheck } from '../../../application/ports/HealthCheck.js'
 import { getHealth } from '../contract/health.js'
 
 const HEALTH_TIMEOUT_MS = 3000
 
-export function healthRoute(health: HealthPort, timeoutMs = HEALTH_TIMEOUT_MS): OpenAPIHono {
+export function healthRoute(health: HealthCheck, timeoutMs = HEALTH_TIMEOUT_MS): OpenAPIHono {
   const app = new OpenAPIHono()
   app.openapi(getHealth, async (c) => {
     const headers = { 'Cache-Control': 'no-store' }

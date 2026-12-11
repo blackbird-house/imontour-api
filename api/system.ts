@@ -11,8 +11,8 @@ import { OpenAPIHono } from '@hono/zod-openapi'
 import { requestId } from 'hono/request-id'
 import { loadConfig } from '../src/env.js'
 import { createDynamoClient } from '../src/adapters/dynamo/client.js'
-import { DynamoHealthAdapter } from '../src/adapters/dynamo/DynamoHealthAdapter.js'
-import { FileRemoteConfigAdapter } from '../src/adapters/config/FileRemoteConfigAdapter.js'
+import { DynamoHealthCheck } from '../src/adapters/dynamo/DynamoHealthCheck.js'
+import { FileRemoteConfigSource } from '../src/adapters/config/FileRemoteConfigSource.js'
 import { healthRoute } from '../src/adapters/hono/routes/health.js'
 import { configRoute } from '../src/adapters/hono/routes/config.js'
 import { errorHandler } from '../src/adapters/hono/http/errors.js'
@@ -22,8 +22,8 @@ function buildApp() {
   const config = loadConfig(process.env)
   const db = createDynamoClient()
 
-  const health = new DynamoHealthAdapter(db, config.dynamoTable)
-  const remoteConfig = new FileRemoteConfigAdapter(config.configFile)
+  const health = new DynamoHealthCheck(db, config.dynamoTable)
+  const remoteConfig = new FileRemoteConfigSource(config.configFile)
 
   const app = new OpenAPIHono({ defaultHook: validationHook })
   app.use(requestId())
