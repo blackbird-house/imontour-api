@@ -22,6 +22,8 @@ class ThrottledDynamo extends FakeDynamo {
   readonly batchSizes: number[] = []
   /** When set, decides per call (1-based) how many requests to apply; overrides `applyPerCall`. */
   applyForCall?: (call: number) => number
+  /** When set, a call applies only the requests whose partition key passes (the rest come back unprocessed). */
+  applyOnly?: (call: number, pk: string) => boolean
 
   /** How many TransactWriteItems calls to cancel (as DynamoDB does under throttling or conflict). */
   cancelTransactions = 0
@@ -39,6 +41,17 @@ class ThrottledDynamo extends FakeDynamo {
     const input = command.input as unknown as BatchInput
     const [table, requests] = Object.entries(input.RequestItems)[0]!
     this.batchSizes.push(requests.length)
+    if (this.applyOnly) {
+      const keep = (r: unknown) =>
+        this.applyOnly!(
+          this.batchSizes.length,
+          (r as { DeleteRequest: { Key: { pk: { S: string } } } }).DeleteRequest.Key.pk.S,
+        )
+      const done = requests.filter(keep)
+      const rest = requests.filter((r) => !keep(r))
+      if (done.length > 0) await super.send(new BatchWriteItemCommand({ RequestItems: { [table]: done } } as never))
+      return { UnprocessedItems: rest.length > 0 ? { [table]: rest } : {} }
+    }
     const limit = this.applyForCall ? this.applyForCall(this.batchSizes.length) : this.applyPerCall
     if (limit === Infinity) return super.send(command)
 
@@ -194,15 +207,17 @@ describe('DynamoUserRepository.remove', () => {
 
     it('leaves no install owner behind when the install-owner phase fails partway and is retried', async () => {
       const userId = await seedUser('big-6', DEVICES)
-      // First call applies 10 of 25 install owners, then nothing more is applied.
-      db.applyForCall = (call) => (call === 1 ? 10 : 0)
+      // Call 1 applies fully. From call 2 on, only user-partition items (devices) can be applied;
+      // INSTALL# owners stay unprocessed. With owners and devices mixed in one batch, the devices
+      // would go while their owners stay; with owners in their own batches nothing can be deleted.
+      db.applyOnly = (call, pk) => call === 1 || pk.startsWith('USER#')
 
       await expect(users.remove(userId)).rejects.toThrow(/unprocessed/i)
 
-      // No device was deleted yet, so a retry can still derive every install owner.
+      // No device is gone while an install owner remains, so a retry can still derive every owner.
       expect(db.all().filter((i) => i.sk.startsWith('DEVICE#'))).toHaveLength(DEVICES)
 
-      db.applyForCall = undefined
+      db.applyOnly = undefined
       await users.remove(userId)
 
       expect(db.all().filter((i) => i.pk.startsWith('INSTALL#'))).toEqual([])
