@@ -573,5 +573,124 @@
       "updated": "2026-12-11T00:00:00.000Z",
       "description": "Serverless migration to AWS (SAM/CloudFormation, API Gateway HTTP API, DynamoDB, Cognito, $10/month cap). One task per phase of docs/superpowers/plans/2026-12-11-serverless-sam-migration.md. Terraform comes later."
     }
+  },
+  "native-social-sign-in": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Provider token verifier",
+        "description": "Verify Apple and Google ID tokens (RS256, issuer, audiences, 10-minute age).",
+        "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 1; spec docs/superpowers/specs/2026-12-11-native-social-sign-in-design.md. src/auth/ProviderTokenVerifier.ts. Done in 7165a57. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/auth/ProviderTokenVerifier.test.ts",
+        "priority": "high",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 2,
+        "title": "Cognito auth triggers",
+        "description": "Pre sign-up and the three custom-auth challenge triggers.",
+        "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 2. src/handlers/authTriggers.ts. Done in 7165a57. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/handlers/authTriggers.test.ts",
+        "priority": "high",
+        "dependencies": [1],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 3,
+        "title": "Cognito identity admin adapter",
+        "description": "Delete the Cognito user on account deletion (ListUsers by sub, AdminDeleteUser).",
+        "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 3. src/auth/CognitoIdentityProviderAdmin.ts. Done in 7165a57; wiring is task 7. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/auth/CognitoIdentityProviderAdmin.test.ts",
+        "priority": "high",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 4,
+        "title": "Template, parameters and docs",
+        "description": "User pool, app client, trigger function, audiences parameters, README contract.",
+        "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 4. template.yaml, bootstrap.yaml, samconfig.toml, README. Done in 7165a57. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/template.test.ts; sam validate --lint",
+        "priority": "high",
+        "dependencies": [2, 3],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 5,
+        "title": "Single-use provider tokens",
+        "description": "Refuse a second sign-in with the same provider token (replay).",
+        "details": "Conditional put of USEDTOKEN#<sha256 of decoded signature bytes>, TTL 15 min, fail closed; trigger gets dynamodb:PutItem on the table only. Done in bc76553 and 1fb093b (security review fixes). Spec section \"Single use\". Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/infrastructure/DynamoUsedTokenStore.test.ts; single-use tests in test/handlers/authTriggers.test.ts",
+        "priority": "high",
+        "dependencies": [2],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 6,
+        "title": "Session rules for the iOS app",
+        "description": "Write the refresh, 401/503, sign-out, Apple credential-check and deletion rules.",
+        "details": "README \"Session\" section; backlog 31 and 33; docs/ios-account-answers.md item 6. Done in aa61208. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "npm run format:check; doc tests",
+        "priority": "high",
+        "dependencies": [4],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 7,
+        "title": "Wire Cognito user deletion into DELETE /v1/me",
+        "description": "Use CognitoIdentityProviderAdmin in the Users function.",
+        "details": "Serverless migration plan step 3.10 (docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). USER_POOL_ID env and IAM are already in template.yaml. New feature branch from epic/native-social-sign-in.",
+        "testStrategy": "Users handler test: deleting the account deletes the Cognito user; UserNotFound ignored.",
+        "priority": "high",
+        "dependencies": [3],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 8,
+        "title": "Owner setup: Apple and Google clients",
+        "description": "Enable Sign in with Apple on the app IDs, create Google iOS OAuth clients, fill AppleAudiences/GoogleAudiences in samconfig.toml.",
+        "details": "Manual console steps (owner). Recorded in the Terraform plan \"What can't be code\" table. Audiences are bundle ids / client ids, not secrets.",
+        "testStrategy": "samconfig.toml has non-empty audiences for dev.",
+        "priority": "high",
+        "dependencies": [4],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 9,
+        "title": "Deploy to dev and device test",
+        "description": "Redeploy bootstrap.yaml (boundary: cognito-idp ListUsers/AdminDeleteUser), deploy the app, sign in on a device with Apple and Google.",
+        "details": "Serverless migration plan 5.3 smoke test (simulator/device sign-in). Check: second sign-in lands in the same account; reused token refused; table TTL on expiresAt enabled; cost stays inside the free tier.",
+        "testStrategy": "Device sign-in with both providers works; GET /v1/me returns the same user on second sign-in.",
+        "priority": "high",
+        "dependencies": [5, 7, 8],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 10,
+        "title": "Agree session handling with the app team",
+        "description": "Confirm the README Session rules (401 vs 503, refresh, sign-out, Apple check).",
+        "details": "Backlog 31. Also check what API Gateway's JWT authorizer answers when Cognito keys are unreachable (Phase 5).",
+        "testStrategy": "iOS team confirms in writing; backlog 31 closed.",
+        "priority": "medium",
+        "dependencies": [6],
+        "status": "pending",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2026-12-11T16:49:37.558Z",
+      "updated": "2026-12-11T16:50:00.088Z",
+      "description": "Epic: native Sign in with Apple and Google through Cognito custom auth (branch epic/native-social-sign-in)"
+    }
   }
 }
