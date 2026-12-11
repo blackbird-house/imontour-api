@@ -668,7 +668,7 @@
         "id": 9,
         "title": "Deploy to dev and device test",
         "description": "Redeploy bootstrap.yaml (boundary: cognito-idp ListUsers/AdminDeleteUser), deploy the app, sign in on a device with Apple and Google.",
-        "details": "Serverless migration plan 5.3 smoke test (simulator/device sign-in). Check: second sign-in lands in the same account; reused token refused; table TTL on expiresAt enabled; cost stays inside the free tier.",
+        "details": "Serverless migration plan 5.3 smoke test (simulator/device sign-in). Check: second sign-in lands in the same account; reused token refused; table TTL on expiresAt enabled; cost stays inside the free tier. Also waits on serverless/4 (Phase 3): template.yaml deploys src/handlers/users.ts and the other handlers, which do not exist yet, so sam build fails until then. That handler must build its IdentityProviderAdmin with createIdentityProviderAdmin(config.userPoolId) (added in task 7, wired in api/users.ts).",
         "testStrategy": "Device sign-in with both providers works; GET /v1/me returns the same user on second sign-in.",
         "priority": "high",
         "dependencies": [5, 7, 8],
