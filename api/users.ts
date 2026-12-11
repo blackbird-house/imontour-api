@@ -8,7 +8,7 @@
  *   - DynamoUserRepository + DynamoDeviceRepository
  *   - UserService
  *   - JwtVerifier + DynamoIdentityRepository (auth)
- *   - NoopIdentityProviderAdmin, AppleRevoker
+ *   - CognitoIdentityProviderAdmin (when USER_POOL_ID is set; a no-op otherwise), AppleRevoker
  */
 
 import { handle } from 'hono/aws-lambda'
@@ -21,7 +21,7 @@ import { DynamoUserRepository } from '../src/infrastructure/dynamo/DynamoUserRep
 import { DynamoIdentityRepository } from '../src/infrastructure/dynamo/DynamoIdentityRepository.js'
 import { UserService } from '../src/domain/users/UserService.js'
 import { JwtVerifier } from '../src/auth/JwtVerifier.js'
-import { NoopIdentityProviderAdmin } from '../src/auth/IdentityProviderAdmin.js'
+import { createIdentityProviderAdmin } from '../src/auth/CognitoIdentityProviderAdmin.js'
 import { AppleTokenRevoker, NoopAppleRevoker } from '../src/auth/AppleRevoker.js'
 import { bearerAuthMiddleware, type AuthVariables } from '../src/application/middleware/auth.js'
 import { registerMeRoutes } from '../src/application/routes/me.js'
@@ -41,7 +41,8 @@ function buildApp() {
   const identityRepo = new DynamoIdentityRepository(db, table)
   const verifier = new JwtVerifier(config.auth)
   const userService = new UserService(userRepo)
-  const identityAdmin = new NoopIdentityProviderAdmin()
+  // DELETE /v1/me also deletes the Cognito user (USER_POOL_ID comes from template.yaml).
+  const identityAdmin = createIdentityProviderAdmin(config.userPoolId)
   const appleRevoker = config.apple ? new AppleTokenRevoker(config.apple) : new NoopAppleRevoker()
 
   const app = new OpenAPIHono<{ Variables: AuthVariables }>({ defaultHook: validationHook })

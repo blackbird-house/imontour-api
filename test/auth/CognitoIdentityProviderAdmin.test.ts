@@ -5,7 +5,11 @@ import {
   type CognitoIdentityProviderClient,
 } from '@aws-sdk/client-cognito-identity-provider'
 import { describe, expect, it } from 'vitest'
-import { CognitoIdentityProviderAdmin } from '../../src/auth/CognitoIdentityProviderAdmin.js'
+import {
+  CognitoIdentityProviderAdmin,
+  createIdentityProviderAdmin,
+} from '../../src/auth/CognitoIdentityProviderAdmin.js'
+import { NoopIdentityProviderAdmin } from '../../src/auth/IdentityProviderAdmin.js'
 
 const POOL = 'eu-north-1_AbC123'
 const ISSUER = `https://cognito-idp.eu-north-1.amazonaws.com/${POOL}`
@@ -77,5 +81,17 @@ describe('CognitoIdentityProviderAdmin', () => {
     await expect(
       new CognitoIdentityProviderAdmin({ userPoolId: POOL }, client).deleteIdentity({ issuer: ISSUER, subject: 'abc' }),
     ).rejects.toThrow('throttled')
+  })
+})
+
+describe('createIdentityProviderAdmin', () => {
+  it('uses Cognito when a user pool id is set', () => {
+    expect(createIdentityProviderAdmin(POOL)).toBeInstanceOf(CognitoIdentityProviderAdmin)
+  })
+
+  it('does nothing when no user pool is set (local runs and tests)', async () => {
+    const admin = createIdentityProviderAdmin(undefined)
+    expect(admin).toBeInstanceOf(NoopIdentityProviderAdmin)
+    await expect(admin.deleteIdentity({ issuer: ISSUER, subject: 'abc' })).resolves.toBeUndefined()
   })
 })

@@ -7,7 +7,7 @@ import {
   UserNotFoundException,
 } from '@aws-sdk/client-cognito-identity-provider'
 import type { Identity } from '../domain/users/User.js'
-import type { IdentityProviderAdmin } from './IdentityProviderAdmin.js'
+import { NoopIdentityProviderAdmin, type IdentityProviderAdmin } from './IdentityProviderAdmin.js'
 
 /** Cognito subs are UUIDs; anything else is not ours and never goes into a ListUsers filter. */
 const COGNITO_SUB = /^[0-9A-Za-z-]{1,128}$/
@@ -41,4 +41,15 @@ export class CognitoIdentityProviderAdmin implements IdentityProviderAdmin {
       if (!(err instanceof UserNotFoundException)) throw err
     }
   }
+}
+
+/**
+ * The users function's provider cleanup: the Cognito adapter when a user pool is configured (`USER_POOL_ID`,
+ * set by template.yaml), otherwise a no-op (local runs and tests have no pool).
+ */
+export function createIdentityProviderAdmin(
+  userPoolId: string | undefined,
+  client?: CognitoIdentityProviderClient,
+): IdentityProviderAdmin {
+  return userPoolId ? new CognitoIdentityProviderAdmin({ userPoolId }, client) : new NoopIdentityProviderAdmin()
 }
