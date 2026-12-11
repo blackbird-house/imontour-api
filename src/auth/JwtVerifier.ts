@@ -1,6 +1,5 @@
 /**
- * JWT verifier adapter — works with Cognito (JWKS) and secret-based JWTs.
- * Translated from the original src/auth/verifier.ts with Supabase references removed.
+ * JWT verifier adapter: Cognito tokens (JWKS) in deployed environments, HS256 tokens (`npm run token`) locally.
  */
 
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose'
@@ -89,7 +88,6 @@ export class JwtVerifier implements IdentityVerifier {
       throw new UnauthorizedError()
     }
 
-    if (payload.is_anonymous === true) throw new UnauthorizedError()
     const { sub, iss, email } = payload
     if (typeof iss !== 'string' || typeof sub !== 'string' || sub === '' || sub.length > MAX_SUBJECT_LENGTH) {
       throw new UnauthorizedError()

@@ -1,5 +1,7 @@
 # Answers to the iOS app's account requirements
 
+> **Update 2026-12-11:** sign-in is moving from Supabase Auth to Amazon Cognito, and the API from Vercel to AWS ([serverless migration plan](superpowers/plans/2026-12-11-serverless-sam-migration.md)). Answers below that name Supabase, `supabase/config.toml` or the Vercel URL describe the setup at the time of writing; the app's sign-in and base URL change with the Cognito work (plan Phases 2 and 3).
+
 Reply to `docs/api/account-requirements.md` in [blackbird-house/imontour](https://github.com/blackbird-house/imontour) (written 2026-10-30), checked against this repo's `develop` branch on 2026-10-30. Item numbers match theirs.
 
 **Short version.** No new endpoint, and the contract they rely on (section 1 of their request) is unchanged. Two of their assumptions do not hold as written (items 8 and 9, below). Everything marked **Owner** needs a person with access to Vercel, Supabase or Apple; it cannot be checked from the code.

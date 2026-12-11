@@ -2,7 +2,7 @@
 
 REST backend for the Imontour iOS/macOS trip-planning app. It is a **document store**: it saves, versions and returns trip documents per user. All trip rules (colors, timing, validation of itineraries) are applied by the client; the server only checks the document shape.
 
-TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFormation/SAM ([`template.yaml`](template.yaml)). The move from Vercel + Supabase/Postgres is in progress: see the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Phase 1 (removing the Postgres and Vercel code) is done; the routes still use Hono until Phase 3.
+TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFormation/SAM ([`template.yaml`](template.yaml)). The move from Vercel and Postgres is in progress: see the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Phase 1 (removing the Postgres and Vercel code) is done; the routes still use Hono until Phase 3.
 
 - Design: [docs/superpowers/specs/2026-10-20-imontour-api-design.md](docs/superpowers/specs/2026-10-20-imontour-api-design.md)
 - Plan: [docs/superpowers/plans/2026-10-20-imontour-api.md](docs/superpowers/plans/2026-10-20-imontour-api.md)
@@ -133,19 +133,15 @@ Checks at startup (a violation throws a `ConfigError` naming the variable):
 
 ## Auth
 
-The iOS app signs in with Apple through Supabase Auth and sends the resulting Supabase JWT as `Authorization: Bearer <jwt>`. The API verifies the token locally (no call to Supabase) using `AUTH_JWKS_URL` or the HS256 `AUTH_JWT_SECRET`, and enforces `iss`, `aud` and `exp`.
+The iOS app signs in through an **Amazon Cognito** user pool (Sign in with Apple and Google as identity providers, configured in `template.yaml` in Phase 2 of the plan) and sends the Cognito token as `Authorization: Bearer <jwt>`. The API verifies the token locally (no call to Cognito) using the pool's `AUTH_JWKS_URL`, and enforces `iss`, `aud` and `exp`. From Phase 3, API Gateway checks the token before the function runs, so a bad token never reaches Lambda.
 
-Supabase **anonymous-user tokens** (`is_anonymous: true`) are rejected with 401 on every authenticated route: trips belong to real accounts, so the app must sign in (e.g. Sign in with Apple) before calling the API.
-
-If the signing keys cannot be fetched (JWKS timeout, network error, non-200 or invalid JWKS response), authenticated routes answer **503** `service_unavailable` instead of 401, so a Supabase outage does not sign users out. Clients should retry a 503 and only treat a 401 as "signed out". A token whose key id is not in the JWKS is still 401.
-
-> **Changing in Phase 2-3:** sign-in moves from Supabase Auth to Amazon Cognito, and API Gateway checks the token before the function runs. The paragraphs above describe the Supabase setup that is being retired.
+If the signing keys cannot be fetched (JWKS timeout, network error, non-200 or invalid JWKS response), authenticated routes answer **503** `service_unavailable` instead of 401, so an outage at the key endpoint does not sign users out. Clients should retry a 503 and only treat a 401 as "signed out". A token whose key id is not in the JWKS is still 401.
 
 Locally, `npm run token` signs an HS256 token with `AUTH_JWT_SECRET` (needs `APP_ENV=local`, `AUTH_ISSUER` and `AUTH_AUDIENCE` set to the same values as the server).
 
 ### Sign in providers
 
-The Supabase provider settings (`supabase/config.toml`) are retired and kept in [`graveyard/supabase/`](graveyard/supabase/README.md). Sign in with Apple and Google will be configured on the Cognito user pool in `template.yaml` (Phase 2 of the plan). One-time setup outside the repo stays the same: enable Sign in with Apple on the app's identifier in the Apple Developer account, and create the OAuth clients in Google Cloud.
+Sign in with Apple and Google are configured on the Cognito user pool in `template.yaml` (Phase 2 of the plan). One-time setup outside the repo: enable Sign in with Apple on the app's identifier in the Apple Developer account, and create the OAuth clients in Google Cloud.
 
 `GET /v1/config` and `GET /v1/health` are public; everything under `/v1/trips` and `/v1/me` requires a token.
 
@@ -166,13 +162,13 @@ curl -s -X POST https://<api>/v1/admin/export \
 
 ### Account deletion and Sign in with Apple
 
-Apple requires an app that offers Sign in with Apple to **revoke the user's token** when they delete their account. Supabase does not do that, and a native sign-in gives us no refresh token, so the app sends a fresh authorization code on deletion:
+Apple requires an app that offers Sign in with Apple to **revoke the user's token** when they delete their account. The identity provider does not do that, and a native sign-in gives us no refresh token, so the app sends a fresh authorization code on deletion:
 
 1. The app asks Apple for a new authorization (`ASAuthorizationAppleIDProvider`, `authorizationCode`) right before calling delete. A code is single-use and lasts about 5 minutes.
 2. It calls `DELETE /v1/me` with the header `X-Apple-Authorization-Code: <code>`. Apps that signed in another way omit the header.
 3. After deleting the data, the API signs a short-lived client secret (ES256, from `APPLE_*`), exchanges the code at `https://appleid.apple.com/auth/token` and revokes the resulting refresh token at `/auth/revoke`.
 
-Revoking is best effort, like the Supabase cleanup: a failure is logged (`apple token revoke failed (request <id>)`) and the answer is still 204, because the data is already gone. **Not verified against Apple yet**: the first real check is to sign in with a TestFlight build, delete the account with the header, then confirm the app disappears from Settings > Apple Account > Sign in with Apple. The `APPLE_CLIENT_ID` must be the bundle id the code was issued for. Create the key in Apple Developer > Keys with Sign in with Apple enabled; it does not expire (unlike a web client secret).
+Revoking is best effort, like the identity provider cleanup: a failure is logged (`apple token revoke failed (request <id>)`) and the answer is still 204, because the data is already gone. **Not verified against Apple yet**: the first real check is to sign in with a TestFlight build, delete the account with the header, then confirm the app disappears from Settings > Apple Account > Sign in with Apple. The `APPLE_CLIENT_ID` must be the bundle id the code was issued for. Create the key in Apple Developer > Keys with Sign in with Apple enabled; it does not expire (unlike a web client secret).
 
 ### Users and identities
 
@@ -184,8 +180,8 @@ Bearer token -> verifier -> { issuer, subject, email? }
              -> routes (trips, /v1/me)
 ```
 
-- **Provisioning is automatic.** The first authenticated request for an unknown `(issuer, subject)` creates the user (and copies the token's `email`, if any). It is safe under concurrent first requests: one user is created, the others pick it up (a transaction-scoped advisory lock keyed by the identity, with the `identities` primary key as backstop).
-- Only `iss`, `sub` and optionally `email` are read from the token, never provider-specific claims, so Apple, email/magic link and Google sign-in through Supabase need no code. The subject is opaque (1-255 characters).
+- **Provisioning is automatic.** The first authenticated request for an unknown `(issuer, subject)` creates the user (and copies the token's `email`, if any). It is safe under concurrent first requests: one user is created, the others pick it up (a DynamoDB transaction that creates the identity only if it does not exist yet).
+- Only `iss`, `sub` and optionally `email` are read from the token, never provider-specific claims, so every sign-in method on the user pool (Apple, Google, email) needs no code. The subject is opaque (1-255 characters).
 - Accounts are **never linked by email** (an unverified email would allow account takeover). Linking a second identity to a user is a future, explicit action.
 - Storage: one DynamoDB table holds users, identities (keyed by `(issuer, subject)`), trips and devices; see `src/infrastructure/dynamo/`.
 
@@ -193,7 +189,7 @@ Bearer token -> verifier -> { issuer, subject, email? }
 
 - `GET /v1/me`: the profile (`id`, `displayName`, `email`, `locale`, `createdAt`, `updatedAt`).
 - `PATCH /v1/me`: change `displayName` (max 100 characters) and/or `locale` (a BCP 47 tag such as `en-GB`). Absent fields are unchanged, `null` clears, at least one field is required (422 otherwise). `id` and `email` cannot be changed.
-- `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips and identities cascade (204). Required by Apple for apps with Sign in with Apple. Afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (Supabase adapter when `AUTH_ADMIN_URL` and `AUTH_ADMIN_SERVICE_KEY` are set, no-op otherwise, including locally). Provider cleanup is best effort: a failure is logged and the request still answers 204. The Supabase adapter has not been exercised against a real project yet.
+- `DELETE /v1/me`: hard-deletes the user (and, with `X-Apple-Authorization-Code`, revokes the Sign in with Apple token); their trips, identities and devices go with it (204). Required by Apple for apps with Sign in with Apple. Afterwards the identity provider is asked to delete the sign-in account through the `IdentityProviderAdmin` port (a no-op today; a Cognito adapter that deletes the user-pool user comes with Cognito in Phase 2-3). Provider cleanup is best effort: a failure is logged and the request still answers 204.
 
 A token that is still valid after deletion (it lives until `exp`) provisions a fresh, empty account on the next request, so `GET` and `PATCH /v1/me` do not answer 404 for it; 404 only appears in a race with a concurrent delete. Repeating `DELETE /v1/me` with such a token is 204 again (idempotent, never 404). Clients should drop the session after a successful delete.
 
