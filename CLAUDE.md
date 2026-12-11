@@ -1,17 +1,99 @@
 # imontour-api: agent instructions
 
-## Git: never commit on develop, staging or main (hard rule, 2026-12-11)
+Guide Claude Code for this repo. Keep this file in sync with settled rules: when a decision is made in a PRD, an ADR or `docs/architecture/`, update the matching section here in the same change.
 
-- **Never commit on `develop`, `staging` or `main`**, not even locally (nor on an `epic/*` branch: it only receives PRs). Before the first edit of any task, run `git branch --show-current`; if it says one of those, create a branch first (`git switch develop && git pull && git switch -c feature/<topic>`, or from the epic branch, see below) and work there. Check again before every commit.
-- When the work is done, it reaches its target only through a pull request (merge request): `develop`, or the epic branch for work inside an epic. Pushing and opening the PR still wait for the user's go-ahead.
-- Name the branch in every report about commits, read from `git branch --show-current`, never from memory or the session's starting snapshot.
+## Working agreement
 
-## Big pieces of work get an epic
+This repo follows the user's standard working agreement (the `working-agreement` skill, `reference/agreement.md`; adopted in [ADR 0001](docs/adr/0001-adopt-the-working-agreement.md)). It covers:
 
-When a piece of work is big (several tasks, several commits, or a design doc), create an epic before implementation starts. An epic is two things with the same name:
+- git flow with epic branches: `<type>/<task-id>-<slug>` → `epic/<tag>` → `develop`
+- Autopilot with the merge gate
+- tests written with every change, with the full suite run once per epic
+- PRD first, ADRs, the glossary and the release checklist
 
-- **An epic branch** `epic/<name>`, created from an up-to-date `develop`. Feature branches for the epic's work are created from it (`git switch epic/<name> && git pull && git switch -c feature/<topic>`) and their PRs target `epic/<name>`, not `develop`. When the epic is done, one PR takes `epic/<name>` into `develop`. This mirrors git flow: `epic/<name>` plays the role `develop` plays for ordinary features (features branch from it and merge back with merge commits, not squash), and `develop` receives the whole epic at once.
-- **A Task Master tag** `<name>` holding the epic's tasks. PR descriptions name the tag and the task ids they cover.
+Everything there applies here. This file only adds what is specific to this repo, and overrides the agreement where it says so.
+
+- **Merge gate checks for this repo** (per task, no full suite):
+  - `npm run build`: tsc over `src`, `test` and `scripts`, so it compiles the tests too
+  - `npm run lint`
+  - `npm run format:check`
+  - `npm run openapi:check`, `npm run collection:check` and `npm run legal:check`
+
+  CI runs these on every PR, and also `npm test`.
+
+  The gate also needs an independent review by a different agent, with nothing blocking.
+
+- **Full suite, once per epic:** `npm test` (vitest; needs no database or Docker today). From Phase 4 of the serverless migration, runs that use DynamoDB Local go under `scripts/resource-lock.sh run --owner <tag>/<id> --`. `npm run test:api` (black-box against a deployed environment) is the acceptance suite: run it only when the user asks.
+- **Stop list additions:**
+  - anything that deploys, or that creates or changes an AWS resource: `template.yaml`, `samconfig.toml`, `bootstrap.yaml`, `infra/aws/`, the `scripts/aws-*.sh` scripts
+  - anything that could push spend toward the $10/month cap (see below)
+  - `secrets/` and SSM parameters
+  - the published contract: `openapi.yaml` changes that break a client
+  - the legal pages' content (`docs/legal/`)
+- **Epic PR evidence:** example requests and responses (curl or the Bruno collection) against dev or a local run, or "nothing visible" for internal work.
+
+### Overrides of the agreement in this repo
+
+- **Three long-lived branches.** The flow is `develop` → `staging` → `main`, not `develop` → `main`. Promotions (`develop` into `staging`, `staging` into `main`) are the user's, by PR with a merge commit. Autopilot never targets `staging` or `main`.
+- **Never commit on `develop`, `staging`, `main` or an `epic/*` branch, not even locally.** Before the first edit of any task, run `git branch --show-current`, and branch first if it names one of those. Check again before every commit. Name the branch in every report about commits, read from `git branch --show-current`, never from memory.
+- **Every pushed branch has a PR.** Open the epic PR as a draft as soon as the epic is pushed, with its remaining tasks as a checklist. When the last task is done, fill in the test run and evidence, mark it ready, and tell the user.
+
+## Project overview
+
+The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and follow are specified). It is TypeScript on Node 22, moving from Hono on Vercel and Postgres to AWS Lambda behind API Gateway HTTP API, DynamoDB and Cognito, deployed with SAM. The plan is [`docs/superpowers/plans/2026-12-11-serverless-sam-migration.md`](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Designs live in `docs/superpowers/specs/` and plans in `docs/superpowers/plans/`. New features get a PRD in `docs/features/` first.
+
+## Current stage
+
+- `serverless`: phases 0–2 merged (Postgres and Vercel removed, `template.yaml` as the deployment source). Handlers (Phase 3), DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
+- `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9, also waits on `serverless/4`, the Lambda handlers), and session handling with the app team (10).
+- `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 (the reminder scheduler, retention, announcements) are specified.
+- `chat`, `follow`: open questions answered to the app team (`docs/chat/decisions.md`, `docs/follow/decisions.md`). Their tasks still describe Postgres and need rewriting for DynamoDB before they start.
+
+## Documentation discovery
+
+1. This file: conventions and pointers. [`README.md`](README.md): the human overview and setup.
+2. [`docs/adr/`](docs/adr/README.md) and [`GLOSSARY.md`](GLOSSARY.md): decisions and the shared language.
+3. [`docs/architecture/layering.md`](docs/architecture/layering.md): the layers and their import rules.
+4. [`docs/features/`](docs/features/): one PRD per feature (one Task Master tag each). Older designs are in `docs/superpowers/specs/`.
+5. [`docs/release/checklist.md`](docs/release/checklist.md): everything deferred to release.
+6. [`docs/backlog.md`](docs/backlog.md): post-v1 ideas.
+
+## Commands
+
+```bash
+npm run build            # type-check src, tests and scripts
+npm run lint && npm run format:check
+npm test                 # full unit/integration suite (once per epic)
+npm run openapi:check && npm run collection:check && npm run legal:check
+scripts/claim-task.sh list        # who holds which task (claim, release, check; --self-test)
+scripts/autopilot.sh status       # paused or running, and the ledger (pause, resume, check, record, done; --self-test)
+scripts/resource-lock.sh status   # the shared-resource lock (run -- <command>; --self-test)
+```
+
+## Task Master workflow
+
+- **Tags:** `serverless`, `native-social-sign-in`, `push`, `chat`, `follow`. Pass `tag` explicitly.
+- **`deferred`** means waiting on a decision, a vendor or another repo. A deferred task is never startable.
+- **Claims:** claim before starting (`scripts/claim-task.sh claim <tag> <id> --owner <name>`), and release once the PR is open.
+
+## Architecture rules
+
+The layers and their import rules are in [`docs/architecture/layering.md`](docs/architecture/layering.md). In short:
+
+- `domain` imports nothing above it.
+- `auth` and `infrastructure` implement ports for `domain`.
+- `application` (HTTP routes and middleware) depends on `domain`, `auth` and `schemas`.
+- Only the composition root builds concrete adapters: the Lambda entry points in `api/`.
+
+## Testing
+
+- **Where tests live:** in `test/`, mirroring `src/`. Shared helpers are in `test/helpers/` (`fakeDynamo.ts`, `memoryApp.ts`).
+- **API tests:** the black-box tests in `test/api/` run only when asked.
+- **Dates:** date tests inject a fixed clock and work in UTC. The suite does not pin `TZ` yet, so don't depend on the machine's time zone.
+
+## Git workflow
+
+Per the working agreement, with the overrides above. Commit scopes are module names: `trips`, `users`, `auth`, `push`, `devices`, `infra`, `http`, `contract`, `legal`, `taskmaster`, `docs`.
 
 ## AWS: $10/month spend cap
 
