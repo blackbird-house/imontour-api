@@ -10,7 +10,10 @@ export type JwtAuthConfig = {
 }
 
 export type AppleRevokeEnvConfig = {
-  teamId: string; keyId: string; privateKey: string; clientId: string
+  teamId: string
+  keyId: string
+  privateKey: string
+  clientId: string
 }
 
 export type AppConfig = {
@@ -24,7 +27,10 @@ export type AppConfig = {
 }
 
 export class ConfigError extends Error {
-  constructor(message: string) { super(message); this.name = 'ConfigError' }
+  constructor(message: string) {
+    super(message)
+    this.name = 'ConfigError'
+  }
 }
 
 const optional = z.string().trim().min(1).optional()
@@ -37,7 +43,10 @@ const schema = z.object({
   AUTH_AUDIENCE: z.string().trim().min(1),
   AUTH_JWKS_URL: optional,
   AUTH_JWT_SECRET: optional,
-  APPLE_TEAM_ID: optional, APPLE_KEY_ID: optional, APPLE_PRIVATE_KEY: optional, APPLE_CLIENT_ID: optional,
+  APPLE_TEAM_ID: optional,
+  APPLE_KEY_ID: optional,
+  APPLE_PRIVATE_KEY: optional,
+  APPLE_CLIENT_ID: optional,
   ADMIN_API_KEY: z.string().trim().min(32).optional(),
   CONFIG_FILE: z.string().trim().min(1).default('config/remote-config.json'),
 })
@@ -51,7 +60,8 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
   }
   const e = parsed.data
 
-  if (e.AUTH_JWKS_URL && e.AUTH_JWT_SECRET) throw new ConfigError('AUTH_JWKS_URL and AUTH_JWT_SECRET are mutually exclusive')
+  if (e.AUTH_JWKS_URL && e.AUTH_JWT_SECRET)
+    throw new ConfigError('AUTH_JWKS_URL and AUTH_JWT_SECRET are mutually exclusive')
   if (!e.AUTH_JWKS_URL && !e.AUTH_JWT_SECRET) throw new ConfigError('AUTH_JWKS_URL or AUTH_JWT_SECRET is required')
 
   const apple = [e.APPLE_TEAM_ID, e.APPLE_KEY_ID, e.APPLE_PRIVATE_KEY, e.APPLE_CLIENT_ID]
@@ -64,7 +74,13 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     auth: { issuer: e.AUTH_ISSUER, audience: e.AUTH_AUDIENCE, jwksUrl: e.AUTH_JWKS_URL, jwtSecret: e.AUTH_JWT_SECRET },
     configFile: e.CONFIG_FILE,
   }
-  if (e.APPLE_TEAM_ID) config.apple = { teamId: e.APPLE_TEAM_ID, keyId: e.APPLE_KEY_ID!, privateKey: e.APPLE_PRIVATE_KEY!, clientId: e.APPLE_CLIENT_ID! }
+  if (e.APPLE_TEAM_ID)
+    config.apple = {
+      teamId: e.APPLE_TEAM_ID,
+      keyId: e.APPLE_KEY_ID!,
+      privateKey: e.APPLE_PRIVATE_KEY!,
+      clientId: e.APPLE_CLIENT_ID!,
+    }
   if (e.ADMIN_API_KEY) config.adminApiKey = e.ADMIN_API_KEY
   return config
 }

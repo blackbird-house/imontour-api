@@ -1,9 +1,7 @@
-import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi'
-import type { AuthVariables } from '../auth/middleware.js'
-import { badRequest, conflict, notFound, preconditionFailed, preconditionRequired } from '../errors.js'
-import { decodeCursor, encodeCursor } from '../http/cursor.js'
-import { formatEtag, parseIfMatch } from '../http/etag.js'
-import { DuplicateTripError, type TripRepo, type WriteResult } from '../repo/trips.js'
+// OpenAPI contract for /v1/trips: schemas and route definitions only, no handlers.
+// The text here is what openapi.yaml publishes; keep it in step with the handlers.
+
+import { createRoute, z } from '@hono/zod-openapi'
 import {
   createTripBodySchema,
   errorSchema,
@@ -11,10 +9,7 @@ import {
   tripInputSchema,
   tripListSchema,
   tripSchema,
-  type Trip,
-} from '../schemas/trip.js'
-
-export type TripsApp = OpenAPIHono<{ Variables: AuthVariables }>
+} from '../../schemas/trip.js'
 
 export const DEFAULT_LIMIT = 20
 export const MAX_LIMIT = 100
@@ -22,7 +17,7 @@ export const MAX_LIMIT = 100
 // ---------------------------------------------------------------------------
 // Request / response schemas
 
-const idParams = z.object({
+export const idParams = z.object({
   id: z.uuid().openapi({
     param: { name: 'id', in: 'path' },
     description: 'Trip id. A value that is not a UUID is treated as a missing trip (404).',
@@ -30,7 +25,7 @@ const idParams = z.object({
   }),
 })
 
-const listQuery = z.object({
+export const listQuery = z.object({
   limit: z.coerce
     .number()
     .int()
@@ -48,7 +43,7 @@ const listQuery = z.object({
     .openapi({ param: { name: 'cursor', in: 'query' }, description: 'Opaque `nextCursor` from the previous page.' }),
 })
 
-const ifMatchRequired = z.object({
+export const ifMatchRequired = z.object({
   'If-Match': z
     .string()
     .optional()
@@ -61,38 +56,38 @@ const ifMatchRequired = z.object({
     }),
 })
 
-const preconditionFailedSchema = errorSchema
+export const preconditionFailedSchema = errorSchema
   .extend({ currentRevision: z.number().int().min(1) })
   .openapi('PreconditionFailedError')
 
-const etagHeader = z.object({
+export const etagHeader = z.object({
   ETag: z.string().openapi({ description: 'Quoted trip revision.', example: '"1"' }),
 })
 
-const createdHeaders = etagHeader.extend({
+export const createdHeaders = etagHeader.extend({
   Location: z
     .string()
     .openapi({ description: 'URL of the created trip.', example: '/v1/trips/9b2f4a7c-5d1e-4f8a-8c3b-0a1b2c3d4e5f' }),
 })
 
-const jsonBody = <T extends z.ZodType>(schema: T, description: string) => ({
+export const jsonBody = <T extends z.ZodType>(schema: T, description: string) => ({
   required: true,
   description,
   content: { 'application/json': { schema } },
 })
 
-const errorResponse = (description: string) => ({
+export const errorResponse = (description: string) => ({
   description,
   content: { 'application/json': { schema: errorSchema } },
 })
 
-const tripResponse = (description: string) => ({
+export const tripResponse = (description: string) => ({
   description,
   headers: etagHeader,
   content: { 'application/json': { schema: tripSchema } },
 })
 
-const errors = {
+export const errors = {
   badRequest: errorResponse('Malformed JSON, header, query parameter or cursor.'),
   unauthorized: errorResponse('Missing or invalid bearer token.'),
   notFound: errorResponse('No such trip for this user (also for a non-UUID id).'),
@@ -111,12 +106,12 @@ const errors = {
   ),
 }
 
-const common = { tags: ['Trips'], security: [{ bearerAuth: [] }] }
+export const common = { tags: ['Trips'], security: [{ bearerAuth: [] }] }
 
 // ---------------------------------------------------------------------------
 // Routes
 
-const listTrips = createRoute({
+export const listTrips = createRoute({
   ...common,
   operationId: 'listTrips',
   method: 'get',
@@ -132,7 +127,7 @@ const listTrips = createRoute({
   },
 })
 
-const createTrip = createRoute({
+export const createTrip = createRoute({
   ...common,
   operationId: 'createTrip',
   method: 'post',
@@ -156,7 +151,7 @@ const createTrip = createRoute({
   },
 })
 
-const getTrip = createRoute({
+export const getTrip = createRoute({
   ...common,
   operationId: 'getTrip',
   method: 'get',
@@ -172,7 +167,7 @@ const getTrip = createRoute({
   },
 })
 
-const replaceTrip = createRoute({
+export const replaceTrip = createRoute({
   ...common,
   operationId: 'replaceTrip',
   method: 'put',
@@ -201,7 +196,7 @@ const replaceTrip = createRoute({
   },
 })
 
-const renameTrip = createRoute({
+export const renameTrip = createRoute({
   ...common,
   operationId: 'renameTrip',
   method: 'patch',
@@ -227,7 +222,7 @@ const renameTrip = createRoute({
   },
 })
 
-const deleteTrip = createRoute({
+export const deleteTrip = createRoute({
   ...common,
   operationId: 'deleteTrip',
   method: 'delete',
@@ -242,76 +237,3 @@ const deleteTrip = createRoute({
     503: errors.serviceUnavailable,
   },
 })
-
-// ---------------------------------------------------------------------------
-// Helpers
-
-function expectedRevision(header: string | undefined, required: boolean): number | undefined {
-  const parsed = parseIfMatch(header)
-  if (parsed === 'invalid') throw badRequest('Malformed If-Match header')
-  if (parsed === 'missing') {
-    if (required) throw preconditionRequired()
-    return undefined
-  }
-  return parsed
-}
-
-function unwrap(result: WriteResult): Trip {
-  if (result.kind === 'missing') throw notFound()
-  if (result.kind === 'stale') throw preconditionFailed({ currentRevision: result.currentRevision })
-  return result.trip
-}
-
-// ---------------------------------------------------------------------------
-// Registration
-
-export function registerTripRoutes(app: TripsApp, repo: TripRepo): void {
-  app.openapi(listTrips, async (c) => {
-    const { limit, cursor: rawCursor } = c.req.valid('query')
-    const cursor = rawCursor === undefined ? undefined : decodeCursor(rawCursor)
-    if (cursor === null) throw badRequest('cursor: invalid cursor')
-    const page = await repo.list(c.get('userId'), { limit, cursor })
-    return c.json({ items: page.items, nextCursor: page.nextCursor ? encodeCursor(page.nextCursor) : null }, 200)
-  })
-
-  app.openapi(createTrip, async (c) => {
-    // A request with no body and no Content-Type validates as `{}`.
-    const body = c.req.valid('json')
-    let trip: Trip
-    try {
-      trip = await repo.create(c.get('userId'), { ...body, destinations: body.destinations ?? [] })
-    } catch (err) {
-      if (err instanceof DuplicateTripError) throw conflict('A trip with this id already exists')
-      throw err
-    }
-    return c.json(trip, 201, { ETag: formatEtag(trip.revision), Location: `/v1/trips/${trip.id}` })
-  })
-
-  app.openapi(getTrip, async (c) => {
-    const trip = await repo.get(c.get('userId'), c.req.valid('param').id)
-    if (!trip) throw notFound()
-    return c.json(trip, 200, { ETag: formatEtag(trip.revision) })
-  })
-
-  app.openapi(replaceTrip, async (c) => {
-    const { id } = c.req.valid('param')
-    const input = c.req.valid('json')
-    const revision = expectedRevision(c.req.header('If-Match'), true)!
-    const trip = unwrap(await repo.replace(c.get('userId'), id, revision, input))
-    return c.json(trip, 200, { ETag: formatEtag(trip.revision) })
-  })
-
-  app.openapi(renameTrip, async (c) => {
-    const { id } = c.req.valid('param')
-    const { name } = c.req.valid('json')
-    // Not part of the documented contract (see renameTrip), but still honoured if a client sends it.
-    const revision = expectedRevision(c.req.header('If-Match'), false)
-    const trip = unwrap(await repo.rename(c.get('userId'), id, name, revision))
-    return c.json(trip, 200, { ETag: formatEtag(trip.revision) })
-  })
-
-  app.openapi(deleteTrip, async (c) => {
-    if (!(await repo.remove(c.get('userId'), c.req.valid('param').id))) throw notFound()
-    return c.body(null, 204)
-  })
-}

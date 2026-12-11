@@ -23,7 +23,7 @@ Globals:
     Runtime: nodejs22.x
     MemorySize: 256
     Timeout: 29
-    CodeUri: dist/staging/   # the unpacked staging dir produced by build-lambda.ts
+    CodeUri: dist/staging/ # the unpacked staging dir produced by build-lambda.ts
     Environment:
       Variables:
         APP_ENV: dev
@@ -60,7 +60,6 @@ Parameters:
       https://cognito-idp.eu-north-1.amazonaws.com/<pool-id>/.well-known/jwks.json
 
 Resources:
-
   # ── Trips domain ────────────────────────────────────────────────────────────
   TripsFunction:
     Type: AWS::Serverless::Function

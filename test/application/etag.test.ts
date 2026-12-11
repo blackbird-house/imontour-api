@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatEtag, parseIfMatch } from '../../src/http/etag.js'
+import { formatEtag, parseIfMatch } from '../../src/application/http/errors.js'
 
 describe('formatEtag', () => {
   it('quotes the revision', () => {

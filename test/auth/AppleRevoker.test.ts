@@ -1,6 +1,6 @@
 import { exportPKCS8, generateKeyPair, jwtVerify, decodeProtectedHeader } from 'jose'
 import { describe, expect, it } from 'vitest'
-import { createAppleRevoker, createNoopAppleRevoker } from '../../src/auth/appleRevoke.js'
+import { AppleTokenRevoker, NoopAppleRevoker } from '../../src/auth/AppleRevoker.js'
 
 const { publicKey, privateKey } = await generateKeyPair('ES256', { extractable: true })
 const pem = await exportPKCS8(privateKey)
@@ -20,10 +20,10 @@ function fakeFetch(...responses: Response[]) {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
-describe('createAppleRevoker', () => {
+describe('AppleTokenRevoker', () => {
   it('exchanges the code for a refresh token and revokes it', async () => {
     const { calls, fetchFn } = fakeFetch(json({ refresh_token: 'r-token' }), new Response(null, { status: 200 }))
-    await createAppleRevoker(config, fetchFn).revoke('the-code')
+    await new AppleTokenRevoker(config, fetchFn).revoke('the-code')
 
     expect(calls.map((c) => c.url)).toEqual([
       'https://appleid.apple.com/auth/token',
@@ -39,7 +39,7 @@ describe('createAppleRevoker', () => {
 
   it('signs the client secret as Apple specifies', async () => {
     const { calls, fetchFn } = fakeFetch(json({ refresh_token: 'r' }), new Response(null, { status: 200 }))
-    await createAppleRevoker(config, fetchFn).revoke('c')
+    await new AppleTokenRevoker(config, fetchFn).revoke('c')
     const secret = calls[0]!.form.get('client_secret')!
     expect(decodeProtectedHeader(secret)).toMatchObject({ alg: 'ES256', kid: config.keyId })
     const { payload } = await jwtVerify(secret, publicKey, {
@@ -53,38 +53,36 @@ describe('createAppleRevoker', () => {
   it('accepts a private key with literal \\n sequences', async () => {
     const { fetchFn } = fakeFetch(json({ refresh_token: 'r' }), new Response(null, { status: 200 }))
     await expect(
-      createAppleRevoker({ ...config, privateKey: pem.trim().replaceAll('\n', '\\n') }, fetchFn).revoke('c'),
+      new AppleTokenRevoker({ ...config, privateKey: pem.trim().replaceAll('\n', '\\n') }, fetchFn).revoke('c'),
     ).resolves.toBeUndefined()
   })
 
   it('rejects when the exchange fails, without calling revoke', async () => {
     const { calls, fetchFn } = fakeFetch(json({ error: 'invalid_grant' }, 400))
-    await expect(createAppleRevoker(config, fetchFn).revoke('used')).rejects.toThrow(/exchange failed with HTTP 400/)
+    await expect(new AppleTokenRevoker(config, fetchFn).revoke('used')).rejects.toThrow(/exchange failed with HTTP 400/)
     expect(calls).toHaveLength(1)
   })
 
   it('rejects when the exchange returns no refresh token', async () => {
     const { fetchFn } = fakeFetch(json({ access_token: 'a' }))
-    await expect(createAppleRevoker(config, fetchFn).revoke('c')).rejects.toThrow(/no refresh token/)
+    await expect(new AppleTokenRevoker(config, fetchFn).revoke('c')).rejects.toThrow(/no refresh token/)
   })
 
   it('rejects when the revoke call fails', async () => {
     const { fetchFn } = fakeFetch(json({ refresh_token: 'r' }), new Response(null, { status: 503 }))
-    await expect(createAppleRevoker(config, fetchFn).revoke('c')).rejects.toThrow(/revoke failed with HTTP 503/)
+    await expect(new AppleTokenRevoker(config, fetchFn).revoke('c')).rejects.toThrow(/revoke failed with HTTP 503/)
   })
 
   it('never puts the key or the code in an error message', async () => {
     const { fetchFn } = fakeFetch(json({}, 400))
-    const err = await createAppleRevoker(config, fetchFn)
-      .revoke('secret-code')
-      .catch((e: Error) => e)
+    const err = await new AppleTokenRevoker(config, fetchFn).revoke('secret-code').catch((e: Error) => e)
     expect(String((err as Error).message)).not.toContain('secret-code')
     expect(String((err as Error).message)).not.toContain('PRIVATE')
   })
 })
 
-describe('createNoopAppleRevoker', () => {
+describe('NoopAppleRevoker', () => {
   it('does nothing', async () => {
-    await expect(createNoopAppleRevoker().revoke('x')).resolves.toBeUndefined()
+    await expect(new NoopAppleRevoker().revoke('x')).resolves.toBeUndefined()
   })
 })

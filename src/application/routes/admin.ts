@@ -28,17 +28,28 @@ export function adminRoutes(exporter: ExportService, apiKey: string): Hono {
     await next()
   })
 
-  app.post('/export', bodyLimit({ maxSize: 4 * 1024, onError: () => { throw payloadTooLarge() } }), async (c) => {
-    const parsed = exportRequest.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) throw new HttpApiError(422, 'unprocessable', 'body: expected {"email": "..."}')
-    const found = await exporter.findByEmail(parsed.data.email)
-    if (found.length === 0) throw new HttpApiError(404, 'not_found', 'Not found')
-    console.info(`admin export: users ${found.map((f) => f.user.id).join(',')} (request ${c.get('requestId') ?? '-'})`)
-    return c.json({ exportedAt: new Date().toISOString(), users: found }, 200, {
-      'Cache-Control': 'no-store',
-      'Content-Disposition': `attachment; filename="imontour-export-${new Date().toISOString().slice(0, 10)}.json"`,
-    })
-  })
+  app.post(
+    '/export',
+    bodyLimit({
+      maxSize: 4 * 1024,
+      onError: () => {
+        throw payloadTooLarge()
+      },
+    }),
+    async (c) => {
+      const parsed = exportRequest.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) throw new HttpApiError(422, 'unprocessable', 'body: expected {"email": "..."}')
+      const found = await exporter.findByEmail(parsed.data.email)
+      if (found.length === 0) throw new HttpApiError(404, 'not_found', 'Not found')
+      console.info(
+        `admin export: users ${found.map((f) => f.user.id).join(',')} (request ${c.get('requestId') ?? '-'})`,
+      )
+      return c.json({ exportedAt: new Date().toISOString(), users: found }, 200, {
+        'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="imontour-export-${new Date().toISOString().slice(0, 10)}.json"`,
+      })
+    },
+  )
 
   return app
 }

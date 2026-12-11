@@ -29,22 +29,31 @@ function buildApp() {
   const db = createDynamoClient()
   const table = config.dynamoTable
 
-  const tripRepo     = new DynamoTripRepository(db, table)
+  const tripRepo = new DynamoTripRepository(db, table)
   const identityRepo = new DynamoIdentityRepository(db, table)
-  const verifier     = new JwtVerifier(config.auth)
-  const tripService  = new TripService(tripRepo)
+  const verifier = new JwtVerifier(config.auth)
+  const tripService = new TripService(tripRepo)
 
   const app = new OpenAPIHono<{ Variables: AuthVariables }>({ defaultHook: validationHook })
   app.use(requestId())
   app.onError(errorHandler)
 
-  const auth      = bearerAuthMiddleware(verifier, identityRepo)
-  const limitBody = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: () => { throw Object.assign(new Error('Payload too large'), { status: 413, code: 'payload_too_large' }) } })
+  const auth = bearerAuthMiddleware(verifier, identityRepo)
+  const limitBody = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: () => {
+      throw Object.assign(new Error('Payload too large'), { status: 413, code: 'payload_too_large' })
+    },
+  })
 
   app.use('/v1/trips/*', auth)
   app.on(['POST', 'PUT', 'PATCH'], '/v1/trips/*', limitBody)
 
-  app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
+  app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
+    type: 'http',
+    scheme: 'bearer',
+    bearerFormat: 'JWT',
+  })
   registerTripRoutes(app, tripService)
 
   return app

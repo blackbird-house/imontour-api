@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { createApp } from './app.js'
+import { createApp } from './application/App.js'
 import { stringify } from 'yaml'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
@@ -11,22 +11,25 @@ const unused = (): never => {
 const DESCRIPTION =
   'REST API for Imontour trips. A trip is a document: it is read and replaced as a whole, ' +
   'with the revision as optimistic-concurrency token (ETag / If-Match). Trips and /v1/me require a ' +
-  'JWT from the configured identity provider (Supabase today) sent as a Bearer token; the first ' +
+  'JWT from the configured identity provider sent as a Bearer token; the first ' +
   'authenticated request creates the user. GET /v1/config and GET /v1/health are public. Clients must accept unknown ' +
   '`color`, `place.type` and `timing.mode` values, since new ones may be added without a version bump.'
 
 /** Builds the OpenAPI 3.1 document from the real route declarations. No I/O besides package.json. */
 export function buildOpenApiDocument(): object {
+  const deps = new Proxy({}, { get: () => unused }) as never
+  // adminApiKey only switches the admin routes on; they are not part of the published document.
   const app = createApp({
-    repo: new Proxy({}, { get: () => unused }) as never,
-    users: new Proxy({}, { get: () => unused }) as never,
-    verify: unused,
-    resolveUser: unused,
-    identityAdmin: new Proxy({}, { get: () => unused }) as never,
-    appleRevoker: new Proxy({}, { get: () => unused }) as never,
-    remoteConfig: unused,
-    pingDatabase: unused,
-    exporter: new Proxy({}, { get: () => unused }) as never,
+    tripService: deps,
+    userService: deps,
+    exportService: deps,
+    verifier: deps,
+    identityRepo: deps,
+    identityAdmin: deps,
+    appleRevoker: deps,
+    health: deps,
+    remoteConfig: deps,
+    adminApiKey: 'unused',
   })
   return app.getOpenAPI31Document({
     openapi: '3.1.0',

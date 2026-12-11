@@ -40,17 +40,37 @@ export type AppDeps = {
   adminApiKey?: string
 }
 
-export function createApp(deps: AppDeps, opts: { requestLog?: boolean } = {}): OpenAPIHono<{ Variables: AuthVariables }> {
+export function createApp(
+  deps: AppDeps,
+  opts: { requestLog?: boolean } = {},
+): OpenAPIHono<{ Variables: AuthVariables }> {
   const app = new OpenAPIHono<{ Variables: AuthVariables }>({ defaultHook: validationHook })
   app.use(requestId())
   if (opts.requestLog) app.use(logger())
   app.onError(errorHandler)
-  app.notFound(() => { throw { name: 'NotFoundError', message: 'Not found', status: 404 } as never })
+  app.notFound(() => {
+    throw { name: 'NotFoundError', message: 'Not found', status: 404 } as never
+  })
 
-  app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
+  app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
+    type: 'http',
+    scheme: 'bearer',
+    bearerFormat: 'JWT',
+  })
 
   const auth = bearerAuthMiddleware(deps.verifier, deps.identityRepo)
-  const limitBody = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: () => { throw { name: 'HttpApiError', status: 413, code: 'payload_too_large', message: 'Payload too large', extra: {} } as never } })
+  const limitBody = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: () => {
+      throw {
+        name: 'HttpApiError',
+        status: 413,
+        code: 'payload_too_large',
+        message: 'Payload too large',
+        extra: {},
+      } as never
+    },
+  })
 
   app.use('/v1/trips/*', auth)
   app.use('/v1/me*', auth)

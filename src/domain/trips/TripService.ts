@@ -3,7 +3,7 @@
  * All business rules live here. No HTTP, no AWS, no DynamoDB.
  */
 
-import { DuplicateTripError, NotFoundError, PreconditionRequiredError, StaleRevisionError } from '../shared/errors.js'
+import { NotFoundError, PreconditionRequiredError } from '../shared/errors.js'
 import type { Cursor } from '../shared/Cursor.js'
 import type { Trip, TripInput, TripSummary } from './Trip.js'
 import type { Page, TripRepository } from './TripRepository.js'

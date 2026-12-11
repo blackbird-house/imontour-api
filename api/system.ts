@@ -22,7 +22,7 @@ function buildApp() {
   const config = loadConfig(process.env)
   const db = createDynamoClient()
 
-  const health       = new DynamoHealthAdapter(db, config.dynamoTable)
+  const health = new DynamoHealthAdapter(db, config.dynamoTable)
   const remoteConfig = new FileRemoteConfigAdapter(config.configFile)
 
   const app = new OpenAPIHono({ defaultHook: validationHook })

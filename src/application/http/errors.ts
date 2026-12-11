@@ -51,7 +51,10 @@ export function parseIfMatch(header: string | undefined): number | 'missing' | '
 }
 
 const HTTP_EXCEPTION_CODES: Record<number, string> = {
-  400: 'bad_request', 404: 'not_found', 413: 'payload_too_large', 415: 'unsupported_media_type',
+  400: 'bad_request',
+  404: 'not_found',
+  413: 'payload_too_large',
+  415: 'unsupported_media_type',
 }
 
 export function errorHandler(err: Error, c: Context): Response {
@@ -76,7 +79,10 @@ export function errorHandler(err: Error, c: Context): Response {
     return c.json({ error: { code: 'conflict', message: 'A trip with this id already exists' } }, 409)
   }
   if (err instanceof StaleRevisionError) {
-    return c.json({ error: { code: 'precondition_failed', message: 'Precondition failed' }, currentRevision: err.currentRevision }, 412)
+    return c.json(
+      { error: { code: 'precondition_failed', message: 'Precondition failed' }, currentRevision: err.currentRevision },
+      412,
+    )
   }
   if (err instanceof PreconditionRequiredError) {
     return c.json({ error: { code: 'precondition_required', message: err.message } }, 428)

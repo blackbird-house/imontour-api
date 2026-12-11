@@ -34,24 +34,33 @@ function buildApp() {
   const db = createDynamoClient()
   const table = config.dynamoTable
 
-  const userRepo     = new DynamoUserRepository(db, table)
+  const userRepo = new DynamoUserRepository(db, table)
   const identityRepo = new DynamoIdentityRepository(db, table)
-  const verifier     = new JwtVerifier(config.auth)
-  const userService  = new UserService(userRepo)
+  const verifier = new JwtVerifier(config.auth)
+  const userService = new UserService(userRepo)
   const identityAdmin = new NoopIdentityProviderAdmin()
-  const appleRevoker  = config.apple ? new AppleTokenRevoker(config.apple) : new NoopAppleRevoker()
+  const appleRevoker = config.apple ? new AppleTokenRevoker(config.apple) : new NoopAppleRevoker()
 
   const app = new OpenAPIHono<{ Variables: AuthVariables }>({ defaultHook: validationHook })
   app.use(requestId())
   app.onError(errorHandler)
 
-  const auth      = bearerAuthMiddleware(verifier, identityRepo)
-  const limitBody = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: () => { throw Object.assign(new Error('Payload too large'), { status: 413, code: 'payload_too_large' }) } })
+  const auth = bearerAuthMiddleware(verifier, identityRepo)
+  const limitBody = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: () => {
+      throw Object.assign(new Error('Payload too large'), { status: 413, code: 'payload_too_large' })
+    },
+  })
 
   app.use('/v1/me*', auth)
   app.on(['POST', 'PUT', 'PATCH'], '/v1/me', limitBody)
 
-  app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
+  app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
+    type: 'http',
+    scheme: 'bearer',
+    bearerFormat: 'JWT',
+  })
   registerMeRoutes(app, userService, identityAdmin, appleRevoker)
 
   return app

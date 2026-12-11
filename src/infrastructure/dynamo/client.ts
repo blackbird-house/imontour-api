@@ -27,11 +27,11 @@ export function createDynamoClient(opts: DynamoDBClientConfig = {}): DynamoDb {
 
 /** All PK/SK construction in one place — prevents typos across repositories. */
 export const tableKeys = {
-  userPk:       (userId: string)                        => `USER#${userId}`,
-  profileSk:    ()                                      => 'PROFILE',
-  identitySk:   (issuer: string, subject: string)      => `IDENTITY#${issuer}#${subject}`,
-  tripSk:       (tripId: string)                       => `TRIP#${tripId}`,
-  deviceSk:     (installId: string)                    => `DEVICE#${installId}`,
-  gsi1pk:       (issuer: string)                       => `IDENTITY#${issuer}`,
-  gsi1sk:       (subject: string)                      => subject,
+  userPk: (userId: string) => `USER#${userId}`,
+  profileSk: () => 'PROFILE',
+  identitySk: (issuer: string, subject: string) => `IDENTITY#${issuer}#${subject}`,
+  tripSk: (tripId: string) => `TRIP#${tripId}`,
+  deviceSk: (installId: string) => `DEVICE#${installId}`,
+  gsi1pk: (issuer: string) => `IDENTITY#${issuer}`,
+  gsi1sk: (subject: string) => subject,
 }

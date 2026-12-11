@@ -1,20 +1,16 @@
-import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi'
-import type { AppleTokenRevoker } from '../auth/appleRevoke.js'
-import type { AuthVariables } from '../auth/middleware.js'
-import type { IdentityProviderAdmin } from '../auth/providerAdmin.js'
-import { notFound } from '../errors.js'
-import type { UserRepo } from '../repo/users.js'
-import { errorSchema } from '../schemas/trip.js'
-import { updateUserSchema, userSchema } from '../schemas/user.js'
+// OpenAPI contract for /v1/me: schemas and route definitions only, no handlers.
+// The text here is what openapi.yaml publishes; keep it in step with the handlers.
 
-export type MeApp = OpenAPIHono<{ Variables: AuthVariables }>
+import { createRoute, z } from '@hono/zod-openapi'
+import { errorSchema } from '../../schemas/trip.js'
+import { updateUserSchema, userSchema } from '../../schemas/user.js'
 
-const errorResponse = (description: string) => ({
+export const errorResponse = (description: string) => ({
   description,
   content: { 'application/json': { schema: errorSchema } },
 })
 
-const errors = {
+export const errors = {
   badRequest: errorResponse('Malformed JSON.'),
   unauthorized: errorResponse('Missing or invalid bearer token.'),
   notFound: errorResponse(
@@ -30,9 +26,9 @@ const errors = {
   ),
 }
 
-const common = { tags: ['Me'], security: [{ bearerAuth: [] }] }
+export const common = { tags: ['Me'], security: [{ bearerAuth: [] }] }
 
-const getMe = createRoute({
+export const getMe = createRoute({
   ...common,
   operationId: 'getMe',
   method: 'get',
@@ -48,7 +44,7 @@ const getMe = createRoute({
   },
 })
 
-const updateMe = createRoute({
+export const updateMe = createRoute({
   ...common,
   operationId: 'updateMe',
   method: 'patch',
@@ -75,7 +71,7 @@ const updateMe = createRoute({
   },
 })
 
-const deleteMe = createRoute({
+export const deleteMe = createRoute({
   ...common,
   operationId: 'deleteMe',
   method: 'delete',
@@ -105,43 +101,3 @@ const deleteMe = createRoute({
     503: errors.serviceUnavailable,
   },
 })
-
-export function registerMeRoutes(
-  app: MeApp,
-  users: UserRepo,
-  identityAdmin: IdentityProviderAdmin,
-  appleRevoker: AppleTokenRevoker,
-): void {
-  app.openapi(getMe, async (c) => {
-    const user = await users.get(c.get('userId'))
-    if (!user) throw notFound()
-    return c.json(user, 200)
-  })
-
-  app.openapi(updateMe, async (c) => {
-    const user = await users.update(c.get('userId'), c.req.valid('json'))
-    if (!user) throw notFound()
-    return c.json(user, 200)
-  })
-
-  app.openapi(deleteMe, async (c) => {
-    // Idempotent: a user that is already gone is still a 204.
-    const identities = (await users.remove(c.get('userId'))) ?? []
-    // The data is gone either way; a provider failure must not turn that into an error the client retries blindly.
-    await Promise.all(
-      identities.map((identity) =>
-        identityAdmin.deleteIdentity(identity).catch((err: unknown) => {
-          console.error('identity provider cleanup failed', identity.issuer, err)
-        }),
-      ),
-    )
-    // Independent of the above: Apple wants the grant revoked whether or not our own cleanup worked.
-    const appleCode = c.req.valid('header')['X-Apple-Authorization-Code']?.trim()
-    if (appleCode) {
-      await appleRevoker.revoke(appleCode).catch((err: unknown) => {
-        console.error(`apple token revoke failed (request ${c.get('requestId') ?? '-'})`, err)
-      })
-    }
-    return c.body(null, 204)
-  })
-}

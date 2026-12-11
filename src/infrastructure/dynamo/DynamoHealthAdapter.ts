@@ -8,7 +8,10 @@ import type { HealthPort } from '../../domain/health/HealthPort.js'
 import type { DynamoDb } from './client.js'
 
 export class DynamoHealthAdapter implements HealthPort {
-  constructor(private readonly db: DynamoDb, private readonly tableName: string) {}
+  constructor(
+    private readonly db: DynamoDb,
+    private readonly tableName: string,
+  ) {}
 
   async ping(): Promise<void> {
     await this.db.send(new DescribeTableCommand({ TableName: this.tableName }))

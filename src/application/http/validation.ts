@@ -4,8 +4,7 @@ import { badRequest } from './errors.js'
 import { NotFoundError } from '../../domain/shared/errors.js'
 
 export type ValidationResult = { target: keyof ValidationTargets } & (
-  | { success: true }
-  | { success: false; error: ZodError }
+  { success: true } | { success: false; error: ZodError }
 )
 
 export function validationHook(result: ValidationResult): void {
