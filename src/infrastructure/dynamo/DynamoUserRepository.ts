@@ -2,7 +2,7 @@
  * DynamoDB adapter for UserRepository.
  */
 
-import { BatchWriteItemCommand } from '@aws-sdk/client-dynamodb'
+import { BatchWriteItemCommand, type WriteRequest } from '@aws-sdk/client-dynamodb'
 import { GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 import { marshall } from '@aws-sdk/util-dynamodb'
 import type { Identity, UpdateUserInput, User } from '../../domain/users/User.js'
@@ -31,10 +31,18 @@ function itemToUser(item: UserItem): User {
   }
 }
 
+/** Retries of `UnprocessedItems` after the first attempt, and the backoff's base delay. */
+const MAX_BATCH_RETRIES = 5
+const BASE_DELAY_MS = 50
+
+const sleepFor = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
 export class DynamoUserRepository implements UserRepository {
   constructor(
     private readonly db: DynamoDb,
     private readonly tableName: string,
+    /** Injectable so tests do not wait for the backoff. */
+    private readonly sleep: (ms: number) => Promise<void> = sleepFor,
   ) {}
 
   async get(userId: string): Promise<User | null> {
@@ -116,17 +124,32 @@ export class DynamoUserRepository implements UserRepository {
 
     // 2. Batch-delete 25 at a time.
     for (let i = 0; i < allItems.length; i += 25) {
-      await this.db.send(
-        new BatchWriteItemCommand({
-          RequestItems: {
-            [this.tableName]: allItems.slice(i, i + 25).map((item) => ({
-              DeleteRequest: { Key: marshall({ pk: item.pk, sk: item.sk }) },
-            })),
-          },
-        }),
+      await this.batchDelete(
+        allItems.slice(i, i + 25).map((item) => ({
+          DeleteRequest: { Key: marshall({ pk: item.pk, sk: item.sk }) },
+        })),
       )
     }
 
     return identities
+  }
+
+  /**
+   * Send one BatchWriteItem and retry what DynamoDB returns as `UnprocessedItems` (it does that
+   * under throttling, with no error) with exponential backoff and full jitter. If items are still
+   * left after the retries, throw: the request fails (500) and the app retries; deletion is
+   * idempotent, so the next call finishes the job. Never report success with data left behind.
+   */
+  private async batchDelete(requests: WriteRequest[]): Promise<void> {
+    let pending = requests
+    for (let attempt = 0; ; attempt++) {
+      const result = await this.db.send(new BatchWriteItemCommand({ RequestItems: { [this.tableName]: pending } }))
+      pending = result.UnprocessedItems?.[this.tableName] ?? []
+      if (pending.length === 0) return
+      if (attempt >= MAX_BATCH_RETRIES) {
+        throw new Error(`Account deletion incomplete: ${pending.length} unprocessed items after ${attempt} retries`)
+      }
+      await this.sleep(Math.random() * BASE_DELAY_MS * 2 ** attempt)
+    }
   }
 }
