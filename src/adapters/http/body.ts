@@ -16,7 +16,7 @@ export const MAX_BODY_BYTES = 1024 * 1024
 const JSON_CONTENT_TYPE = /^application\/([a-z-.]+\+)?json(;\s*[a-zA-Z0-9-]+=([^;]+))*$/
 
 /** The raw body as bytes, decoding base64 when API Gateway encoded it. */
-function bodyBytes(event: HttpEvent): Buffer {
+export function bodyBytes(event: HttpEvent): Buffer {
   if (event.body === undefined || event.body === null) return Buffer.alloc(0)
   return event.isBase64Encoded ? Buffer.from(event.body, 'base64') : Buffer.from(event.body, 'utf8')
 }
@@ -29,9 +29,9 @@ export function bodySize(event: HttpEvent): number {
   return Math.floor((event.body.length * 3) / 4) - padding
 }
 
-/** Throws 413 when the body is over {@link MAX_BODY_BYTES}. */
-export function assertBodySize(event: HttpEvent): void {
-  if (bodySize(event) > MAX_BODY_BYTES) throw payloadTooLarge()
+/** Throws 413 when the body is over `maxBytes` ({@link MAX_BODY_BYTES} by default). */
+export function assertBodySize(event: HttpEvent, maxBytes = MAX_BODY_BYTES): void {
+  if (bodySize(event) > maxBytes) throw payloadTooLarge()
 }
 
 /** The body parsed as JSON. Checks size, then content type, then syntax. */
