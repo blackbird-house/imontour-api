@@ -151,7 +151,8 @@ export class DynamoTripRepository implements TripRepository {
       return itemToTrip(result.Attributes as TripItem)
     } catch (err) {
       if ((err as { name?: string }).name !== 'ConditionalCheckFailedException') throw err
-      const existing = await this.get(userId, tripId)
+      // Strongly consistent, so the reported currentRevision is the one that beat us, not an older one.
+      const existing = await this.getLatest(userId, tripId)
       if (!existing) return null
       throw new StaleRevisionError(existing.revision)
     }
@@ -184,7 +185,8 @@ export class DynamoTripRepository implements TripRepository {
       return itemToTrip(result.Attributes as TripItem)
     } catch (err) {
       if ((err as { name?: string }).name !== 'ConditionalCheckFailedException') throw err
-      const existing = await this.get(userId, tripId)
+      // Strongly consistent, so the reported currentRevision is the one that beat us, not an older one.
+      const existing = await this.getLatest(userId, tripId)
       if (!existing) return null
       throw new StaleRevisionError(existing.revision)
     }

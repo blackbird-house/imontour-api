@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { CURRENT_SCHEMA_VERSION, newTrip } from '../../../src/domain/trips/Trip.js'
 import { encodeCursor } from '../../../src/adapters/dynamo/cursor.js'
 import { InvalidCursorError } from '../../../src/application/shared/Page.js'
+import { StaleRevisionError } from '../../../src/domain/trips/errors.js'
 import { FakeDynamo } from '../../helpers/fakeDynamo.js'
 
 const TABLE = 'imontour-test'
@@ -151,5 +152,64 @@ describe('DynamoTripRepository cursor and reads', () => {
     await seed(1)
     const page = await repo.list(USER, { limit: 5 })
     expect(page.items[0]).toMatchObject({ schemaVersion: 1, revision: 1, destinations: [] })
+  })
+})
+
+describe('DynamoTripRepository race guard', () => {
+  /** A client whose UpdateCommand always fails its condition, and whose GetCommand returns revision 7. */
+  function racingClient() {
+    const gets: Record<string, unknown>[] = []
+    const client = {
+      send: async (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        if (command.constructor.name === 'UpdateCommand') {
+          throw Object.assign(new Error('condition'), { name: 'ConditionalCheckFailedException' })
+        }
+        if (command.constructor.name === 'GetCommand') {
+          gets.push(command.input)
+          return {
+            Item: {
+              pk: `USER#${USER}`,
+              sk: 'TRIP#t-1',
+              tripId: 't-1',
+              userId: USER,
+              schemaVersion: 1,
+              name: null,
+              revision: 7,
+              destinations: [],
+              updatedAt: '2026-12-11T09:00:00.000Z',
+              createdAt: '2026-12-11T09:00:00.000Z',
+            },
+          }
+        }
+        throw new Error(`unexpected ${command.constructor.name}`)
+      },
+    }
+    return { repo: new DynamoTripRepository(client as never, TABLE), gets }
+  }
+
+  async function staleFrom(p: Promise<unknown>): Promise<StaleRevisionError> {
+    try {
+      await p
+    } catch (err) {
+      if (err instanceof StaleRevisionError) return err
+      throw err
+    }
+    throw new Error('expected StaleRevisionError')
+  }
+
+  it('re-reads with ConsistentRead after a failed conditional replace, reporting that revision', async () => {
+    const { repo: racing, gets } = racingClient()
+    const err = await staleFrom(
+      racing.replace(USER, 't-1', 3, { schemaVersion: 1, name: 'x', destinations: [] }, new Date()),
+    )
+    expect(err.currentRevision).toBe(7)
+    expect(gets).toEqual([expect.objectContaining({ ConsistentRead: true })])
+  })
+
+  it('re-reads with ConsistentRead after a failed conditional rename', async () => {
+    const { repo: racing, gets } = racingClient()
+    const err = await staleFrom(racing.rename(USER, 't-1', 'x', new Date(), 3))
+    expect(err.currentRevision).toBe(7)
+    expect(gets).toEqual([expect.objectContaining({ ConsistentRead: true })])
   })
 })
