@@ -1,4 +1,4 @@
-import { z } from '@hono/zod-openapi'
+import { z } from './zod.js'
 import { text } from './trip.js'
 import { LOCALE, MAX_LOCALE_LENGTH } from './user.js'
 

@@ -1,5 +1,5 @@
-import { z } from '@hono/zod-openapi'
-import { CURRENT_SCHEMA_VERSION, MAX_DESTINATIONS } from '../domain/trips/Trip.js'
+import { z } from './zod.js'
+import { CURRENT_SCHEMA_VERSION, MAX_DESTINATIONS } from '../../../domain/trips/Trip.js'
 
 // The limits are domain rules (domain/trips/Trip.ts); these schemas repeat them at the HTTP edge so a bad
 // document is a 422 naming the field, and so they are published in openapi.yaml.

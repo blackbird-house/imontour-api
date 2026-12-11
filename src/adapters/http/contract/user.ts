@@ -1,4 +1,4 @@
-import { z } from '@hono/zod-openapi'
+import { z } from './zod.js'
 import { text } from './trip.js'
 
 export const MAX_DISPLAY_NAME_LENGTH = 100
