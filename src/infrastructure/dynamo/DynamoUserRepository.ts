@@ -34,6 +34,8 @@ function itemToUser(item: UserItem): User {
 /** Retries of `UnprocessedItems` after the first attempt, and the backoff's base delay. */
 const MAX_BATCH_RETRIES = 5
 const BASE_DELAY_MS = 50
+/** Overall budget for one `remove`, well under the Lambda timeout (10 s in template.yaml). */
+const REMOVE_DEADLINE_MS = 6000
 
 const sleepFor = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -43,6 +45,8 @@ export class DynamoUserRepository implements UserRepository {
     private readonly tableName: string,
     /** Injectable so tests do not wait for the backoff. */
     private readonly sleep: (ms: number) => Promise<void> = sleepFor,
+    /** Injectable clock for the overall deadline. */
+    private readonly now: () => number = Date.now,
   ) {}
 
   async get(userId: string): Promise<User | null> {
@@ -115,19 +119,35 @@ export class DynamoUserRepository implements UserRepository {
 
     // Owner items live outside the user partition: the identity → user items (without deleting
     // them, the next sign-in would resolve to this deleted user) and the install → user items.
-    for (const { issuer, subject } of identities) {
-      allItems.push({ pk: tableKeys.identityOwnerPk(issuer, subject), sk: tableKeys.ownerSk() })
-    }
-    for (const item of allItems.filter((i) => i.sk.startsWith('DEVICE#'))) {
-      allItems.push({ pk: tableKeys.installPk(item.sk.slice('DEVICE#'.length)), sk: tableKeys.ownerSk() })
-    }
+    const ownerKeys = [
+      ...identities.map(({ issuer, subject }) => ({
+        pk: tableKeys.identityOwnerPk(issuer, subject),
+        sk: tableKeys.ownerSk(),
+      })),
+      ...allItems
+        .filter((i) => i.sk.startsWith('DEVICE#'))
+        .map((i) => ({ pk: tableKeys.installPk(i.sk.slice('DEVICE#'.length)), sk: tableKeys.ownerSk() })),
+    ]
 
-    // 2. Batch-delete 25 at a time.
-    for (let i = 0; i < allItems.length; i += 25) {
+    // 2. Delete in an order where a partial failure always leaves what a retry needs. A retry
+    // finds the user by Querying its partition and reads the identities from there (for the
+    // provider cleanup), so the identity items and the profile go last, in the final batch:
+    //   a. the owner items (other partitions), which a retry can only rebuild from the identities;
+    //   b. the rest of the user partition (devices, trips, ...);
+    //   c. the identity items, then the profile.
+    const isLast = (i: { sk: string }) => i.sk === tableKeys.profileSk() || i.sk.startsWith('IDENTITY#')
+    const keep = allItems
+      .filter(isLast)
+      .sort((a, b) => Number(a.sk === tableKeys.profileSk()) - Number(b.sk === tableKeys.profileSk()))
+    const ordered = [...ownerKeys, ...allItems.filter((i) => !isLast(i)), ...keep]
+
+    const deadline = this.now() + REMOVE_DEADLINE_MS
+    for (let i = 0; i < ordered.length; i += 25) {
       await this.batchDelete(
-        allItems.slice(i, i + 25).map((item) => ({
+        ordered.slice(i, i + 25).map((item) => ({
           DeleteRequest: { Key: marshall({ pk: item.pk, sk: item.sk }) },
         })),
+        deadline,
       )
     }
 
@@ -137,19 +157,22 @@ export class DynamoUserRepository implements UserRepository {
   /**
    * Send one BatchWriteItem and retry what DynamoDB returns as `UnprocessedItems` (it does that
    * under throttling, with no error) with exponential backoff and full jitter. If items are still
-   * left after the retries, throw: the request fails (500) and the app retries; deletion is
-   * idempotent, so the next call finishes the job. Never report success with data left behind.
+   * left after the retries, or the next wait would pass `deadline`, throw: the request fails (500)
+   * and the app retries. That is safe because `remove` deletes in an order that keeps the profile
+   * and identity items until everything else is gone, so the next call still finds the user,
+   * returns its identities and deletes what is left. Never report success with data left behind.
    */
-  private async batchDelete(requests: WriteRequest[]): Promise<void> {
+  private async batchDelete(requests: WriteRequest[], deadline: number): Promise<void> {
     let pending = requests
     for (let attempt = 0; ; attempt++) {
       const result = await this.db.send(new BatchWriteItemCommand({ RequestItems: { [this.tableName]: pending } }))
       pending = result.UnprocessedItems?.[this.tableName] ?? []
       if (pending.length === 0) return
-      if (attempt >= MAX_BATCH_RETRIES) {
+      const delay = Math.random() * BASE_DELAY_MS * 2 ** attempt
+      if (attempt >= MAX_BATCH_RETRIES || this.now() + delay > deadline) {
         throw new Error(`Account deletion incomplete: ${pending.length} unprocessed items after ${attempt} retries`)
       }
-      await this.sleep(Math.random() * BASE_DELAY_MS * 2 ** attempt)
+      await this.sleep(delay)
     }
   }
 }
