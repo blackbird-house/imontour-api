@@ -44,6 +44,7 @@ Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (Dyna
 | 24 | **Trip list reads the full `destinations` data** to build summaries | Fine at realistic sizes (worst case about 100 MB per page at the 1 MB cap); extract only needed fields in SQL if trips get large. |
 | 25 | **Startup failure logs the raw error object** | Low risk; log `message` and `code` only. |
 | 26 | **Atomic reads of the config file** | The config file is read per request; editing in place during a write could serve a partial document. Only matters on long-running hosts. |
+| 34 | **Sweep profile-less user partitions** | Items written after account deletion's first query (a device registered or a trip created mid-deletion) can stay in the user partition with no profile. Rare and unreachable; a periodic sweep of profile-less partitions could clean them up. |
 
 ## 4. Driven by the iOS app
 
