@@ -15,7 +15,6 @@ describe('loadConfig', () => {
     expect(c.appEnv).toBe('dev')
     expect(c.port).toBe(3000)
     expect(c.dynamoTable).toBe('imontour-dev')
-    expect(c.configFile).toBe('config/remote-config.json')
     expect(c.auth).toEqual({
       issuer: base.AUTH_ISSUER,
       audience: 'client-id',
@@ -32,10 +31,8 @@ describe('loadConfig', () => {
       AUTH_JWKS_URL: undefined,
       AUTH_JWT_SECRET: 's3cret',
       PORT: '8080',
-      CONFIG_FILE: 'x.json',
     })
     expect(c.port).toBe(8080)
-    expect(c.configFile).toBe('x.json')
     expect(c.auth.jwtSecret).toBe('s3cret')
     expect(c.auth.jwksUrl).toBeUndefined()
   })
@@ -103,5 +100,17 @@ describe('loadConfig', () => {
     expect(c.adminApiKey).toBeUndefined()
     expect(c.apple).toBeUndefined()
     expect(c.auth.jwtSecret).toBeUndefined()
+  })
+
+  it('reads the user pool whose users DELETE /v1/me deletes', () => {
+    expect(loadConfig(base).userPoolId).toBeUndefined()
+    expect(loadConfig({ ...base, USER_POOL_ID: 'eu-north-1_AbC123' }).userPoolId).toBe('eu-north-1_AbC123')
+    expect(loadConfig({ ...base, USER_POOL_ID: '' }).userPoolId).toBeUndefined()
+  })
+
+  it('rejects a USER_POOL_ID that is not a pool id', () => {
+    expect(() => loadConfig({ ...base, USER_POOL_ID: 'arn:aws:cognito-idp:eu-north-1:1:userpool/x' })).toThrow(
+      /USER_POOL_ID/,
+    )
   })
 })

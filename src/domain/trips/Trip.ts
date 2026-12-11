@@ -1,9 +1,13 @@
 /**
- * Trip entity and its value objects.
- * Pure types — no I/O, no framework, no AWS.
+ * Trip entity, its value objects and its rules: document limits, the revision rule, the list summary.
+ * Pure: no I/O, no framework, no AWS.
  */
 
+import { InvalidTripError, StaleRevisionError } from './errors.js'
+
+/** The only trip document schema version this API stores. */
 export const CURRENT_SCHEMA_VERSION = 1
+/** A trip holds at most this many destinations. */
 export const MAX_DESTINATIONS = 200
 
 export type Place = {
@@ -52,12 +56,45 @@ export type TripSummary = {
   updatedAt: string
 }
 
-/** Input for create and replace operations. */
+/** Input for create and replace operations. Checked by {@link assertValidTripDocument}. */
 export type TripInput = {
-  schemaVersion: typeof CURRENT_SCHEMA_VERSION
+  schemaVersion: number
   id?: string
   name?: string | null
   destinations: Destination[]
+}
+
+/** Throws InvalidTripError when the document breaks a document rule. */
+export function assertValidTripDocument(
+  input: Pick<TripInput, 'schemaVersion' | 'destinations'>,
+): asserts input is TripInput & { schemaVersion: typeof CURRENT_SCHEMA_VERSION } {
+  if (input.schemaVersion !== CURRENT_SCHEMA_VERSION) {
+    throw new InvalidTripError(`schemaVersion: only ${CURRENT_SCHEMA_VERSION} is supported`)
+  }
+  if (input.destinations.length > MAX_DESTINATIONS) {
+    throw new InvalidTripError(`destinations: at most ${MAX_DESTINATIONS} destinations`)
+  }
+}
+
+/** A new trip at revision 1. Throws InvalidTripError when the document breaks a document rule. */
+export function newTrip(id: string, input: TripInput, now: Date): Trip {
+  assertValidTripDocument(input)
+  return {
+    schemaVersion: input.schemaVersion,
+    id,
+    name: input.name ?? null,
+    revision: 1,
+    updatedAt: now.toISOString(),
+    destinations: input.destinations,
+  }
+}
+
+/**
+ * The revision rule: a write that names the revision it expects only goes ahead when that is the stored
+ * revision. Throws StaleRevisionError (with the stored revision) otherwise.
+ */
+export function assertCurrentRevision(stored: Pick<Trip, 'revision'>, expectedRevision: number): void {
+  if (stored.revision !== expectedRevision) throw new StaleRevisionError(stored.revision)
 }
 
 /** Builds a list-view summary from a trip. Pure function. */

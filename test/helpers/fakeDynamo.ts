@@ -13,7 +13,7 @@
 import { BatchWriteItemCommand } from '@aws-sdk/client-dynamodb'
 import { GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
-import type { DynamoDb } from '../../src/infrastructure/dynamo/client.js'
+import type { DynamoDb } from '../../src/adapters/dynamo/client.js'
 
 type Item = Record<string, unknown> & { pk: string; sk: string }
 type Key = { pk: string; sk: string }
@@ -29,7 +29,15 @@ class CancelledError extends Error {
 
 export class FakeDynamo {
   readonly items = new Map<string, Item>()
+  /** When set, Query and Scan return at most this many items per call and a LastEvaluatedKey, like the 1 MB page limit. */
+  pageSize: number | undefined
   readonly sent: { name: string; input: Record<string, unknown> }[] = []
+
+  /**
+   * `maxItemsPerRead` caps how many items one Query reads, like DynamoDB's 1 MB limit: the read
+   * stops early and reports LastEvaluatedKey even if the caller's Limit is higher.
+   */
+  constructor(private readonly options: { maxItemsPerRead?: number } = {}) {}
 
   /** The fake, typed as the client the adapters take. */
   get client(): DynamoDb {
@@ -55,6 +63,9 @@ export class FakeDynamo {
       return { Item: item ? structuredClone(item) : undefined }
     }
     if (command instanceof PutCommand) {
+      if (input.ConditionExpression === 'attribute_not_exists(pk)' && this.items.has(keyOf(input.Item as Item))) {
+        throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' })
+      }
       this.items.set(keyOf(input.Item as Item), structuredClone(input.Item as Item))
       return {}
     }
@@ -67,8 +78,26 @@ export class FakeDynamo {
         items = this.all()
           .filter((i) => i.pk === values[':pk'])
           .sort((a, b) => a.sk.localeCompare(b.sk))
+      } else if (!input.IndexName && input.KeyConditionExpression === 'pk = :pk AND begins_with(sk, :prefix)') {
+        items = this.all()
+          .filter((i) => i.pk === values[':pk'] && i.sk.startsWith(values[':prefix']!))
+          .sort((a, b) => a.sk.localeCompare(b.sk))
       } else {
         throw new Error('FakeDynamo: unsupported query')
+      }
+      // Like DynamoDB: start after ExclusiveStartKey and stop once Limit (or the per-read cap, or pageSize) items
+      // are read, then report the key of the last item read as LastEvaluatedKey, even when nothing is
+      // left after it (an exact fit still gets one).
+      const start = input.ExclusiveStartKey as Key | undefined
+      if (start) items = items.filter((i) => i.sk.localeCompare(start.sk) > 0)
+      const caps = [input.Limit as number | undefined, this.options.maxItemsPerRead, this.pageSize].filter(
+        (n) => n !== undefined,
+      )
+      const cap = caps.length ? Math.min(...caps) : undefined
+      if (cap !== undefined && items.length >= cap) {
+        const read = items.slice(0, cap)
+        const last = read[read.length - 1]!
+        return { Items: read.map((i) => structuredClone(i)), LastEvaluatedKey: { pk: last.pk, sk: last.sk } }
       }
       return { Items: items.map((i) => structuredClone(i)) }
     }
@@ -81,11 +110,9 @@ export class FakeDynamo {
       }
       const filter = match[input.FilterExpression as string]
       if (!filter) throw new Error('FakeDynamo: unsupported scan')
-      return {
-        Items: this.all()
-          .filter(filter)
-          .map((i) => structuredClone(i)),
-      }
+      // The filter runs after the page is read, so a page can come back empty with more to follow.
+      const { page, lastKey } = this.paged(this.all(), input.ExclusiveStartKey as Key | undefined)
+      return { Items: page.filter(filter).map((i) => structuredClone(i)), LastEvaluatedKey: lastKey }
     }
     if (command instanceof TransactWriteCommand) return this.transact(input)
     if (command instanceof BatchWriteItemCommand) {
@@ -97,6 +124,14 @@ export class FakeDynamo {
       return { UnprocessedItems: {} }
     }
     throw new Error(`FakeDynamo: unsupported command ${command.constructor.name}`)
+  }
+
+  private paged(items: Item[], startKey: Key | undefined) {
+    const from = startKey ? items.findIndex((i) => keyOf(i) === keyOf(startKey)) + 1 : 0
+    if (!this.pageSize) return { page: items.slice(from), lastKey: undefined }
+    const page = items.slice(from, from + this.pageSize)
+    const more = from + this.pageSize < items.length
+    return { page, lastKey: more ? { pk: page.at(-1)!.pk, sk: page.at(-1)!.sk } : undefined }
   }
 
   private transact(input: Record<string, unknown>) {

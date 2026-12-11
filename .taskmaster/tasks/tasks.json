@@ -527,12 +527,94 @@
         "id": 4,
         "title": "Phase 3: Plain Lambda handlers and hexagonal layers",
         "description": "HTTP kit, auth from authorizer claims, routes per domain, OpenAPI from zod-to-openapi with an empty diff. Also restructure into domain / application (use cases + ports) / adapters / handlers, move rules into the domain, add an architecture test, and fix the two trip-list bugs (pagination skips one trip per page; list not newest-first across pages); also fix the admin export (scans without paging) and account deletion (ignores DynamoDB UnprocessedItems).",
-        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Test-first. Route contract test between template.yaml, operations.ts and handlers. Remove hono deps at the end.\n\nAdded 2026-12-11 after the Phase 1 architecture review: plan items 3.7-3.12 (layers, rules into domain and use cases, no HTTP/DynamoDB terms in the domain, one composition root, architecture test, trip-list bug fixes). Decide with the user whether devices are wired or DynamoDeviceRepository is deleted.\n\nAdded 2026-12-11 after the merge of develop (#31): plan items 3.13 (admin export reads by Query with paging, finds users by email without a full scan) and 3.14 (account deletion retries UnprocessedItems with backoff and fails if items remain).",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Test-first. Route contract test between template.yaml, operations.ts and handlers. Remove hono deps at the end.\n\nAdded 2026-12-11 after the Phase 1 architecture review: plan items 3.7-3.12 (layers, rules into domain and use cases, no HTTP/DynamoDB terms in the domain, one composition root, architecture test, trip-list bug fixes). Decide with the user whether devices are wired or DynamoDeviceRepository is deleted.\n\nAdded 2026-12-11 after the merge of develop (#31): plan items 3.13 (admin export reads by Query with paging, finds users by email without a full scan) and 3.14 (account deletion retries UnprocessedItems with backoff and fails if items remain).\n\nSplit 2026-12-11 into subtasks (autopilot). Work happens on epic/serverless, which is stacked on epic/native-social-sign-in because Phase 3 must carry the native sign-in code (src/handlers/authTriggers.ts, src/auth/*, DynamoUsedTokenStore, the Cognito deletion wiring). Devices: push stage 1 is merged and in use, so devices are wired into the new handlers, not deleted.",
         "testStrategy": "npx vitest run; npm run openapi:check shows no diff apart from the issuer. Architecture test passes; use-case unit tests need no AWS; list pagination returns every trip exactly once, newest first. A multi-page user is exported whole; account deletion with throttled batch writes still deletes everything or fails loudly.",
         "priority": "high",
         "dependencies": [3],
-        "status": "pending",
-        "subtasks": []
+        "status": "in-progress",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "HTTP kit and auth from authorizer claims",
+            "description": "3.1 and 3.2: src/adapters/http/* (event, response, errors, body, auth, handler) test-first with fake APIGatewayProxyEventV2 events; claims from requestContext.authorizer.jwt.claims; APP_ENV=local falls back to JwtVerifier. New files only.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "done",
+            "dependencies": [],
+            "testStrategy": "Fake APIGatewayProxyEventV2 events: 400, 415, 413, 422 naming the field, 404 on unknown routeKey, domain errors map to today's codes, x-request-id echoed; authorizer claims path and the APP_ENV=local fallback."
+          },
+          {
+            "id": 2,
+            "title": "Account deletion retries UnprocessedItems",
+            "description": "3.14: DynamoUserRepository.remove retries UnprocessedItems with exponential backoff and throws if items remain. Fake-client tests.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "done",
+            "dependencies": [],
+            "testStrategy": "Fake client returning UnprocessedItems: everything deleted in the end; a client that never succeeds makes remove throw."
+          },
+          {
+            "id": 3,
+            "title": "Trip list pagination returns every trip",
+            "description": "3.12 first bug: query Limit: limit and use LastEvaluatedKey as is (or a cursor from the last item), so no trip is skipped between pages. Fake-client test: 5 trips, page size 2 gives 2+2+1, each id once. No template change.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "done",
+            "dependencies": [],
+            "testStrategy": "Fake client: 5 trips, page size 2 gives 2+2+1 with every id once; a page truncated at 1 MB still returns a cursor."
+          },
+          {
+            "id": 4,
+            "title": "Admin export reads every page",
+            "description": "3.13 without a new GSI: read a user's data with Query on pk = USER#<id> following LastEvaluatedKey; the email lookup scan follows every page. Fake-client tests with several pages. A GSI for the email lookup is deferred (subtask 9).",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "done",
+            "dependencies": [],
+            "testStrategy": "Fake client with several pages: a user with more than one page of items is exported whole; two users with the same email are both found."
+          },
+          {
+            "id": 5,
+            "title": "Layers and rules into domain and use cases",
+            "description": "3.7 to 3.9: move use cases to application/<area>, ports next to them, implementations to adapters/; split src/auth into ports and adapters/auth; revision rule, summarize and document limits in the domain; RevisionRequired, expectedRevision, opaque cursor, Clock and IdGenerator ports. Behaviour unchanged; all tests stay green.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "done",
+            "dependencies": [2, 3, 4],
+            "testStrategy": "Behaviour unchanged: the existing suite stays green; use-case unit tests need no AWS."
+          },
+          {
+            "id": 6,
+            "title": "Routes, handlers, container and OpenAPI without Hono",
+            "description": "3.3 to 3.6 and 3.10: port routes per domain onto the HTTP kit, src/handlers/{trips,users,system,admin}.ts and container.ts matching template.yaml, users handler uses createIdentityProviderAdmin(config.userPoolId), devices wired; operations.ts with zod-to-openapi and an empty openapi.yaml diff apart from the issuer; route contract test against template.yaml; delete src/application/App.ts and api/*.ts.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "done",
+            "dependencies": [1, 5],
+            "testStrategy": "Handler tests per route with in-memory repositories; npm run openapi:check shows no diff apart from the issuer; the route contract test matches template.yaml."
+          },
+          {
+            "id": 7,
+            "title": "Architecture test and remove Hono",
+            "description": "3.11 and 3.15: a vitest test that fails on imports against the layer rule; remove hono and @hono/zod-openapi; grep -r hono src test scripts is empty; update docs/architecture/layering.md and CLAUDE.md.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "done",
+            "dependencies": [6],
+            "testStrategy": "The architecture test fails on a wrong import; grep -r hono src test scripts is empty."
+          },
+          {
+            "id": 8,
+            "title": "Trips newest-first across pages (needs a GSI)",
+            "description": "3.12 second bug: needs a sort key on updatedAt (a GSI), which changes template.yaml and the table's provisioned capacity. Deferred: the owner decides the GSI and its capacity within the $10/month cap.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "deferred",
+            "dependencies": [],
+            "testStrategy": "Updating an old trip puts it first on page 1."
+          },
+          {
+            "id": 9,
+            "title": "Admin export finds users by email without a scan (needs a GSI)",
+            "description": "3.13 second half: a GSI keyed on the normalized email of PROFILE items, so the export stops scanning the table. Changes template.yaml and provisioned capacity. Deferred: the owner decides the GSI and its capacity within the $10/month cap.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "deferred",
+            "dependencies": [],
+            "testStrategy": "Two users with the same email are both found with a Query on the GSI."
+          }
+        ]
       },
       {
         "id": 5,
@@ -572,6 +654,125 @@
       "created": "2026-12-11T00:00:00.000Z",
       "updated": "2026-12-11T00:00:00.000Z",
       "description": "Serverless migration to AWS (SAM/CloudFormation, API Gateway HTTP API, DynamoDB, Cognito, $10/month cap). One task per phase of docs/superpowers/plans/2026-12-11-serverless-sam-migration.md. Terraform comes later."
+    }
+  },
+  "native-social-sign-in": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Provider token verifier",
+        "description": "Verify Apple and Google ID tokens (RS256, issuer, audiences, 10-minute age).",
+        "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 1; spec docs/superpowers/specs/2026-12-11-native-social-sign-in-design.md. src/auth/ProviderTokenVerifier.ts. Done in 7165a57. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/auth/ProviderTokenVerifier.test.ts",
+        "priority": "high",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 2,
+        "title": "Cognito auth triggers",
+        "description": "Pre sign-up and the three custom-auth challenge triggers.",
+        "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 2. src/handlers/authTriggers.ts. Done in 7165a57. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/handlers/authTriggers.test.ts",
+        "priority": "high",
+        "dependencies": [1],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 3,
+        "title": "Cognito identity admin adapter",
+        "description": "Delete the Cognito user on account deletion (ListUsers by sub, AdminDeleteUser).",
+        "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 3. src/auth/CognitoIdentityProviderAdmin.ts. Done in 7165a57; wiring is task 7. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/auth/CognitoIdentityProviderAdmin.test.ts",
+        "priority": "high",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 4,
+        "title": "Template, parameters and docs",
+        "description": "User pool, app client, trigger function, audiences parameters, README contract.",
+        "details": "docs/superpowers/plans/2026-12-11-native-social-sign-in.md Task 4. template.yaml, bootstrap.yaml, samconfig.toml, README. Done in 7165a57. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/template.test.ts; sam validate --lint",
+        "priority": "high",
+        "dependencies": [2, 3],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 5,
+        "title": "Single-use provider tokens",
+        "description": "Refuse a second sign-in with the same provider token (replay).",
+        "details": "Conditional put of USEDTOKEN#<sha256 of decoded signature bytes>, TTL 15 min, fail closed; trigger gets dynamodb:PutItem on the table only. Done in bc76553 and 1fb093b (security review fixes). Spec section \"Single use\". Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "test/infrastructure/DynamoUsedTokenStore.test.ts; single-use tests in test/handlers/authTriggers.test.ts",
+        "priority": "high",
+        "dependencies": [2],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 6,
+        "title": "Session rules for the iOS app",
+        "description": "Write the refresh, 401/503, sign-out, Apple credential-check and deletion rules.",
+        "details": "README \"Session\" section; backlog 31 and 33; docs/ios-account-answers.md item 6. Done in aa61208. Branch: feature/native-social-sign-in, PR into epic/native-social-sign-in.",
+        "testStrategy": "npm run format:check; doc tests",
+        "priority": "high",
+        "dependencies": [4],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 7,
+        "title": "Wire Cognito user deletion into DELETE /v1/me",
+        "description": "Use CognitoIdentityProviderAdmin in the Users function.",
+        "details": "Serverless migration plan step 3.10 (docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). USER_POOL_ID env and IAM are already in template.yaml. New feature branch from epic/native-social-sign-in.",
+        "testStrategy": "Users handler test: deleting the account deletes the Cognito user; UserNotFound ignored.",
+        "priority": "high",
+        "dependencies": [3],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 8,
+        "title": "Owner setup: Apple and Google clients",
+        "description": "Enable Sign in with Apple on the app IDs, create Google iOS OAuth clients, fill AppleAudiences/GoogleAudiences in samconfig.toml.",
+        "details": "Manual console steps (owner). Recorded in the Terraform plan \"What can't be code\" table. Audiences are bundle ids / client ids, not secrets.",
+        "testStrategy": "samconfig.toml has non-empty audiences for dev.",
+        "priority": "high",
+        "dependencies": [4],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 9,
+        "title": "Deploy to dev and device test",
+        "description": "Redeploy bootstrap.yaml (boundary: cognito-idp ListUsers/AdminDeleteUser), deploy the app, sign in on a device with Apple and Google.",
+        "details": "Serverless migration plan 5.3 smoke test (simulator/device sign-in). Check: second sign-in lands in the same account; reused token refused; table TTL on expiresAt enabled; cost stays inside the free tier. Also waits on serverless/4 (Phase 3): template.yaml deploys src/handlers/users.ts and the other handlers, which do not exist yet, so sam build fails until then. That handler must build its IdentityProviderAdmin with createIdentityProviderAdmin(config.userPoolId) (added in task 7, wired in api/users.ts).",
+        "testStrategy": "Device sign-in with both providers works; GET /v1/me returns the same user on second sign-in.",
+        "priority": "high",
+        "dependencies": [5, 7, 8],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 10,
+        "title": "Agree session handling with the app team",
+        "description": "Confirm the README Session rules (401 vs 503, refresh, sign-out, Apple check).",
+        "details": "Backlog 31. Also check what API Gateway's JWT authorizer answers when Cognito keys are unreachable (Phase 5).",
+        "testStrategy": "iOS team confirms in writing; backlog 31 closed.",
+        "priority": "medium",
+        "dependencies": [6],
+        "status": "pending",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2026-12-11T16:49:37.558Z",
+      "updated": "2026-12-11T16:50:00.088Z",
+      "description": "Epic: native Sign in with Apple and Google through Cognito custom auth (branch epic/native-social-sign-in)"
     }
   }
 }

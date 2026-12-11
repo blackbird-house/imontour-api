@@ -1,0 +1,201 @@
+/**
+ * DynamoDB adapter for DeviceRepository.
+ *
+ * Items:
+ *   pk=USER#<userId>       sk=DEVICE#<installId>  the device record, in its owner's partition
+ *   pk=INSTALL#<installId> sk=OWNER               which user holds this install, so a re-register by
+ *                                                 another account can find and move the record
+ *
+ * Writes that touch both go through one transaction, with the owner item as an optimistic lock.
+ */
+
+import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
+import { MAX_DEVICES_PER_USER, type Device, type DeviceInput } from '../../domain/devices/Device.js'
+import type { DeviceRepository } from '../../application/devices/DeviceRepository.js'
+import type { PushTarget } from '../../domain/devices/Push.js'
+import type { Clock } from '../../application/ports/Clock.js'
+import { systemClock } from '../system/systemClock.js'
+import { tableKeys, type DynamoDb } from './client.js'
+
+type DeviceItem = DeviceInput & {
+  pk: string
+  sk: string
+  userId: string
+  installId: string
+  createdAt: string
+  updatedAt: string
+}
+
+type OwnerItem = { pk: string; sk: string; userId: string }
+
+/** Retries when another request changed the same install between our read and our write. */
+const MAX_ATTEMPTS = 3
+
+const isCancelled = (err: unknown) => (err as { name?: string }).name === 'TransactionCanceledException'
+
+export function toDevice(item: DeviceItem): Device {
+  return {
+    apnsToken: item.apnsToken,
+    bundleId: item.bundleId,
+    apnsEnvironment: item.apnsEnvironment,
+    platform: item.platform,
+    appVersion: item.appVersion,
+    locale: item.locale,
+    timeZone: item.timeZone,
+    lastActiveAt: item.lastActiveAt,
+    preferences: item.preferences,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }
+}
+
+export class DynamoDeviceRepository implements DeviceRepository {
+  constructor(
+    private readonly db: DynamoDb,
+    private readonly tableName: string,
+    /** Stamps `createdAt` and `updatedAt`; the system clock by default. */
+    private readonly clock: Clock = systemClock,
+  ) {}
+
+  async upsert(userId: string, installId: string, input: DeviceInput): Promise<Device> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.tryUpsert(userId, installId, input)
+      } catch (err) {
+        if (!isCancelled(err) || attempt >= MAX_ATTEMPTS) throw err
+      }
+    }
+  }
+
+  async remove(userId: string, installId: string, ifToken?: string): Promise<void> {
+    const device = this.deviceKey(userId, installId)
+    try {
+      await this.db.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Delete: {
+                TableName: this.tableName,
+                Key: device,
+                ConditionExpression:
+                  ifToken === undefined ? 'attribute_exists(pk)' : 'attribute_exists(pk) AND apnsToken = :token',
+                ...(ifToken === undefined ? {} : { ExpressionAttributeValues: { ':token': ifToken } }),
+              },
+            },
+            {
+              Delete: {
+                TableName: this.tableName,
+                Key: this.ownerKey(installId),
+                ConditionExpression: 'attribute_not_exists(pk) OR userId = :user',
+                ExpressionAttributeValues: { ':user': userId },
+              },
+            },
+          ],
+        }),
+      )
+    } catch (err) {
+      // Not this user's device, already gone, or re-registered with a fresh token: nothing to delete.
+      if (!isCancelled(err)) throw err
+    }
+  }
+
+  async getPushTarget(userId: string, installId: string): Promise<PushTarget | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({ TableName: this.tableName, Key: this.deviceKey(userId, installId), ConsistentRead: true }),
+    )
+    if (!Item) return null
+    const item = Item as DeviceItem
+    return { token: item.apnsToken, environment: item.apnsEnvironment, topic: item.bundleId }
+  }
+
+  private async tryUpsert(userId: string, installId: string, input: DeviceInput): Promise<Device> {
+    const now = this.clock.now().toISOString()
+    const ownerKey = this.ownerKey(installId)
+    const { Item: owner } = await this.db.send(
+      new GetCommand({ TableName: this.tableName, Key: ownerKey, ConsistentRead: true }),
+    )
+    const previousOwner = (owner as OwnerItem | undefined)?.userId
+
+    // Keep createdAt across updates and across a move to another account, like a single row would.
+    const previous = previousOwner
+      ? ((
+          await this.db.send(
+            new GetCommand({
+              TableName: this.tableName,
+              Key: this.deviceKey(previousOwner, installId),
+              ConsistentRead: true,
+            }),
+          )
+        ).Item as DeviceItem | undefined)
+      : undefined
+
+    const item: DeviceItem = {
+      ...this.deviceKey(userId, installId),
+      userId,
+      installId,
+      ...input,
+      lastActiveAt: new Date(input.lastActiveAt).toISOString(),
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+    }
+
+    const transactItems: NonNullable<ConstructorParameters<typeof TransactWriteCommand>[0]['TransactItems']> = [
+      {
+        Put: {
+          TableName: this.tableName,
+          Item: { ...ownerKey, userId } satisfies OwnerItem,
+          ConditionExpression: previousOwner ? 'userId = :previous' : 'attribute_not_exists(pk)',
+          ...(previousOwner ? { ExpressionAttributeValues: { ':previous': previousOwner } } : {}),
+        },
+      },
+      { Put: { TableName: this.tableName, Item: item } },
+    ]
+    if (previousOwner && previousOwner !== userId) {
+      transactItems.push({ Delete: { TableName: this.tableName, Key: this.deviceKey(previousOwner, installId) } })
+    }
+    for (const stale of await this.overflow(userId, installId)) {
+      transactItems.push({ Delete: { TableName: this.tableName, Key: this.deviceKey(userId, stale) } })
+    }
+
+    await this.db.send(new TransactWriteCommand({ TransactItems: transactItems }))
+    return toDevice(item)
+  }
+
+  /** The user's other installs beyond the cap, least recently active first to go. */
+  private async overflow(userId: string, keep: string): Promise<string[]> {
+    const others: Pick<DeviceItem, 'installId' | 'lastActiveAt' | 'updatedAt'>[] = []
+    let startKey: Record<string, unknown> | undefined
+    do {
+      const page = await this.db.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+          ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId), ':prefix': 'DEVICE#' },
+          ProjectionExpression: 'installId, lastActiveAt, updatedAt',
+          ConsistentRead: true,
+          ExclusiveStartKey: startKey,
+        }),
+      )
+      for (const i of page.Items ?? []) others.push(i as (typeof others)[number])
+      startKey = page.LastEvaluatedKey as Record<string, unknown> | undefined
+    } while (startKey)
+
+    return others
+      .filter((d) => d.installId !== keep)
+      .sort((a, b) =>
+        a.lastActiveAt !== b.lastActiveAt
+          ? b.lastActiveAt.localeCompare(a.lastActiveAt)
+          : b.updatedAt.localeCompare(a.updatedAt),
+      )
+      .slice(MAX_DEVICES_PER_USER - 1)
+      .map((d) => d.installId)
+  }
+
+  private deviceKey(userId: string, installId: string) {
+    return { pk: tableKeys.userPk(userId), sk: tableKeys.deviceSk(installId) }
+  }
+
+  private ownerKey(installId: string) {
+    return { pk: tableKeys.installPk(installId), sk: 'OWNER' }
+  }
+}

@@ -11,8 +11,8 @@ import {
 } from '../src/bruno.js'
 import { EXAMPLES } from '../src/collection.js'
 import { buildOpenApiDocument } from '../src/openapi.js'
-import { createTripBodySchema, renameSchema, tripInputSchema } from '../src/schemas/trip.js'
-import { updateUserSchema } from '../src/schemas/user.js'
+import { createTripBodySchema, renameSchema, tripInputSchema } from '../src/adapters/http/contract/trip.js'
+import { updateUserSchema } from '../src/adapters/http/contract/user.js'
 
 const doc = buildOpenApiDocument() as Parameters<typeof buildBrunoFiles>[0]
 

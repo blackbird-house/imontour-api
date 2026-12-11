@@ -9,7 +9,7 @@ Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (Dyna
 | # | Item | Why it matters | When |
 |---|---|---|---|
 | 1 | **Custom API domain** (e.g. `api.<yourdomain>`) instead of `imontour-api.vercel.app` | The iOS app will hard-code the base URL. Changing it later means an app release and a period where old apps break. A custom domain also lets us move hosts without touching the app. | Before the first TestFlight build. A custom domain on Vercel is allowed on Hobby. |
-| 2 | **Sign in with Apple configured on the Cognito user pool** (Services ID, team ID, key, redirect URL; in `template.yaml`, plan Phase 2) | Without it no real user can sign in, and every authenticated route returns 401. Not verified yet. | Before the first TestFlight build |
+| 2 | **Sign in with Apple and Google on Cognito** (native sign-in + custom auth, built 2026-12-11, [design](superpowers/specs/2026-12-11-native-social-sign-in-design.md)) | Without it no real user can sign in, and every authenticated route returns 401. **To finish:** enable Sign in with Apple on the app IDs, create the Google iOS OAuth clients, fill `AppleAudiences`/`GoogleAudiences` in `samconfig.toml`, redeploy `bootstrap.yaml` (boundary now allows Cognito user deletion), deploy, then sign in with both from a device, delete the account and sign in again. | Before the first TestFlight build |
 | 3 | **Revoke the Apple token on account deletion** | Apple requires that deleting an account in the app also revokes the user's Sign in with Apple token. The identity provider does not do it, so the API does: `DELETE /v1/me` takes `X-Apple-Authorization-Code` and revokes through Apple's REST API (see README). **To finish:** set the four `APPLE_*` variables, make the iOS app send the header, and verify with a real account that the app disappears from the user's Apple Account settings. | Before App Store submission |
 | 4 | **Real data must not live in the `dev` schema** | Today the only environment is `dev` in the staging project. Whatever users create there would have to be migrated into the prod project at launch. | Create the prod project and cut over before users arrive. Needs Pro. |
 | 5 | **Per-user limits** (max trips per user, max total size) | A trip is capped at 1 MB and 200 destinations, but one user can create unlimited trips. That is a cheap way to fill the database. | Before public release |
@@ -44,6 +44,7 @@ Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (Dyna
 | 24 | **Trip list reads the full `destinations` data** to build summaries | Fine at realistic sizes (worst case about 100 MB per page at the 1 MB cap); extract only needed fields in SQL if trips get large. |
 | 25 | **Startup failure logs the raw error object** | Low risk; log `message` and `code` only. |
 | 26 | **Atomic reads of the config file** | The config file is read per request; editing in place during a write could serve a partial document. Only matters on long-running hosts. |
+| 34 | **Sweep profile-less user partitions** | Items written after account deletion's first query (a device registered or a trip created mid-deletion) can stay in the user partition with no profile. Rare and unreachable; a periodic sweep of profile-less partitions could clean them up. |
 
 ## 4. Driven by the iOS app
 
@@ -53,7 +54,9 @@ Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (Dyna
 | 28 | **Place-search proxy over GeoNames** (`/places/suggest`, `/places/search`) | Optional in the design; protects the shared GeoNames quota (10,000 a day, 1,000 an hour). Build when the app asks. |
 | 29 | **Swift client generation from `openapi.yaml`** | May turn up contract changes. Operation ids are fixed. |
 | 30 | **Real remote config values** | `GET /v1/config` serves `schemaVersion` and empty flags. Minimum and recommended app versions and feature flags are added when the app needs them. |
-| 31 | **Decide how the app handles `503`** | The API answers 503 when the auth key service is unreachable, so the app should retry instead of signing the user out. Agree this when building the client. |
+| 31 | **Agree the `503` handling with the app team** | Proposed in the README "Session" rules (2026-12-11): retry 503 and other 5xx with backoff, sign out only when a refresh is refused after a 401. Left: the app team confirms, and we check what API Gateway's JWT authorizer answers when Cognito's keys are unreachable (Phase 5). |
+| 32 | **Link an Apple and a Google account of the same person** | Decided 2026-12-11: not in v1. Signing in with the other provider creates a separate account. Options when it matters: automatic by verified email (fails with Hide My Email) or an explicit "connect Google" in settings (needs an endpoint and a merge rule). |
+| 33 | **Sessions that slide with activity** | Decided 2026-12-11: v1 keeps a fixed 30-day refresh token, so users tap Apple or Google again 30 days after sign-in. A session that ends only after inactivity needs Cognito refresh token rotation (check that the Lite plan includes it; the app refreshes with `GetTokensFromRefreshToken` instead of `REFRESH_TOKEN_AUTH`). |
 
 ## Things we decided not to do, and why
 

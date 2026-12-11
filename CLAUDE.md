@@ -40,12 +40,12 @@ Everything there applies here. This file only adds what is specific to this repo
 
 ## Project overview
 
-The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and follow are specified). It is TypeScript on Node 22, moving from Hono on Vercel and Postgres to AWS Lambda behind API Gateway HTTP API, DynamoDB and Cognito, deployed with SAM. The plan is [`docs/superpowers/plans/2026-12-11-serverless-sam-migration.md`](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Designs live in `docs/superpowers/specs/` and plans in `docs/superpowers/plans/`. New features get a PRD in `docs/features/` first.
+The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and follow are specified). It is TypeScript on Node 22 on AWS Lambda behind API Gateway HTTP API, DynamoDB and Cognito, deployed with SAM (moved from Hono on Vercel and Postgres). The plan is [`docs/superpowers/plans/2026-12-11-serverless-sam-migration.md`](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Designs live in `docs/superpowers/specs/` and plans in `docs/superpowers/plans/`. New features get a PRD in `docs/features/` first.
 
 ## Current stage
 
-- `serverless`: phases 0–2 merged (Postgres and Vercel removed, `template.yaml` as the deployment source). Handlers (Phase 3), DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
-- `native-social-sign-in` (epic): tasks 1–6 merged into the epic. Left: user deletion in Cognito, the owner's Apple and Google setup, the dev deploy and device test, and session handling with the app team.
+- `serverless`: phases 0–2 merged (Postgres and Vercel removed, `template.yaml` as the deployment source). Phase 3: the routes run on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono is gone, and an architecture test enforces the layers (serverless/4.1–4.7, on `epic/serverless`). Left in Phase 3: newest-first trips and the email-lookup index, both deferred (they need a GSI, the owner decides). DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
+- `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9, also waits on `serverless/4`, the Lambda handlers), and session handling with the app team (10).
 - `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 (the reminder scheduler, retention, announcements) are specified.
 - `chat`, `follow`: open questions answered to the app team (`docs/chat/decisions.md`, `docs/follow/decisions.md`). Their tasks still describe Postgres and need rewriting for DynamoDB before they start.
 
@@ -80,14 +80,18 @@ scripts/resource-lock.sh status   # the shared-resource lock (run -- <command>; 
 
 The layers and their import rules are in [`docs/architecture/layering.md`](docs/architecture/layering.md). In short:
 
-- `domain` imports nothing above it.
-- `auth` and `infrastructure` implement ports for `domain`.
-- `application` (HTTP routes and middleware) depends on `domain`, `auth` and `schemas`.
-- Only the composition root builds concrete adapters: the Lambda entry points in `api/`.
+- `domain` (entities, rules, domain errors) imports nothing outside `domain`.
+- `application` holds the use cases (`application/<area>/`, one class per use case) and the driven ports they need; it imports only `domain`, never a framework.
+- `adapters` implement the ports and drive the use cases: `http` (Lambda kit and route tables), `dynamo`, `auth`, `config`, `push`, `ssm`, `system`. Only they know HTTP status codes or DynamoDB.
+- Use cases get time and ids from the `Clock` and `IdGenerator` ports (plan 3.9).
+- The HTTP contract (Zod shapes and the OpenAPI operations that generate `openapi.yaml`) lives in `src/adapters/http/contract/`.
+- Only the composition root builds concrete adapters: `src/handlers/container.ts`, used by the Lambda entry points in `src/handlers/`.
+- `test/architecture.test.ts` checks these import rules over `src/` (described in layering.md); it runs with `npm test`.
 
 ## Testing
 
-- **Where tests live:** in `test/`, mirroring `src/`. Shared helpers are in `test/helpers/` (`fakeDynamo.ts`, `memoryApp.ts`).
+- **Where tests live:** in `test/`, mirroring `src/` (`test/domain`, `test/application`, `test/adapters/<adapter>`). Shared helpers are in `test/helpers/`: `fakeDynamo.ts` (in-memory DynamoDB client), `fakePorts.ts` (fixed clock, sequential ids, in-memory trip repository) and `memoryHandlers.ts` (every route table behind `defineRoutes`, over in-memory use cases, with an API Gateway event builder).
+- **Domain and use-case tests** use the fakes in `test/helpers/fakePorts.ts`.
 - **API tests:** the black-box tests in `test/api/` run only when asked.
 - **Dates:** date tests inject a fixed clock and work in UTC. The suite does not pin `TZ` yet, so don't depend on the machine's time zone.
 
