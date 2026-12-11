@@ -13,6 +13,8 @@ import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dyn
 import { MAX_DEVICES_PER_USER, type Device, type DeviceInput } from '../../domain/devices/Device.js'
 import type { DeviceRepository } from '../../application/devices/DeviceRepository.js'
 import type { PushTarget } from '../../domain/devices/Push.js'
+import type { Clock } from '../../application/ports/Clock.js'
+import { systemClock } from '../system/systemClock.js'
 import { tableKeys, type DynamoDb } from './client.js'
 
 type DeviceItem = DeviceInput & {
@@ -51,6 +53,8 @@ export class DynamoDeviceRepository implements DeviceRepository {
   constructor(
     private readonly db: DynamoDb,
     private readonly tableName: string,
+    /** Stamps `createdAt` and `updatedAt`; the system clock by default. */
+    private readonly clock: Clock = systemClock,
   ) {}
 
   async upsert(userId: string, installId: string, input: DeviceInput): Promise<Device> {
@@ -105,7 +109,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
   }
 
   private async tryUpsert(userId: string, installId: string, input: DeviceInput): Promise<Device> {
-    const now = new Date().toISOString()
+    const now = this.clock.now().toISOString()
     const ownerKey = this.ownerKey(installId)
     const { Item: owner } = await this.db.send(
       new GetCommand({ TableName: this.tableName, Key: ownerKey, ConsistentRead: true }),

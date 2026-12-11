@@ -5,6 +5,7 @@ import { DynamoUserExportReader } from '../../../src/adapters/dynamo/DynamoUserE
 import { DynamoUserRepository } from '../../../src/adapters/dynamo/DynamoUserRepository.js'
 import { tableKeys } from '../../../src/adapters/dynamo/client.js'
 import { FakeDynamo } from '../../helpers/fakeDynamo.js'
+import { FixedClock, SequentialIds } from '../../helpers/fakePorts.js'
 
 const TABLE = 'imontour-test'
 const ISSUER = 'https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_test'
@@ -23,6 +24,17 @@ const ownerKey = (subject: string) => ({ pk: tableKeys.identityOwnerPk(ISSUER, s
 const profiles = () => db.all().filter((i) => i.sk === tableKeys.profileSk())
 
 describe('DynamoIdentityRepository.resolveUserId', () => {
+  it('takes the new user id from the IdGenerator and the creation time from the Clock', async () => {
+    const repo = new DynamoIdentityRepository(db.client, TABLE, { clock: new FixedClock(), ids: new SequentialIds() })
+    const userId = await repo.resolveUserId({ issuer: ISSUER, subject: randomUUID() })
+
+    expect(userId).toBe('id-1')
+    expect(db.get({ pk: tableKeys.userPk('id-1'), sk: tableKeys.profileSk() })).toMatchObject({
+      createdAt: '2026-12-11T09:00:00.000Z',
+      updatedAt: '2026-12-11T09:00:00.000Z',
+    })
+  })
+
   it('creates one user, its identity item and the owner item on first sign-in', async () => {
     const subject = randomUUID()
     const userId = await identities.resolveUserId({ issuer: ISSUER, subject, email: 'a@example.com' })

@@ -8,10 +8,13 @@
  * winner's userId. Lookups are a strongly consistent GetItem on that key: one read, never stale.
  */
 
-import { randomUUID } from 'node:crypto'
 import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 import type { Identity } from '../../domain/users/User.js'
 import type { IdentityRepository } from '../../application/users/IdentityRepository.js'
+import type { Clock } from '../../application/ports/Clock.js'
+import type { IdGenerator } from '../../application/ports/IdGenerator.js'
+import { randomIds } from '../system/randomIds.js'
+import { systemClock } from '../system/systemClock.js'
 import { tableKeys, type DynamoDb } from './client.js'
 
 type IdentityItem = {
@@ -40,10 +43,18 @@ type UserProfileItem = {
 }
 
 export class DynamoIdentityRepository implements IdentityRepository {
+  private readonly clock: Clock
+  private readonly ids: IdGenerator
+
   constructor(
     private readonly db: DynamoDb,
     private readonly tableName: string,
-  ) {}
+    /** The new user's id and creation time; the system's by default. */
+    options: { clock?: Clock; ids?: IdGenerator } = {},
+  ) {
+    this.clock = options.clock ?? systemClock
+    this.ids = options.ids ?? randomIds
+  }
 
   async resolveUserId(identity: Identity): Promise<string> {
     const { issuer, subject } = identity
@@ -53,8 +64,8 @@ export class DynamoIdentityRepository implements IdentityRepository {
     if (existing) return existing
 
     // First sign-in: create the user, its identity and the owner item, all or nothing.
-    const userId = randomUUID()
-    const now = new Date().toISOString()
+    const userId = this.ids.newId()
+    const now = this.clock.now().toISOString()
 
     const userItem: UserProfileItem = {
       pk: tableKeys.userPk(userId),
