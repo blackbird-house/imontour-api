@@ -33,6 +33,12 @@ export class FakeDynamo {
   pageSize: number | undefined
   readonly sent: { name: string; input: Record<string, unknown> }[] = []
 
+  /**
+   * `maxItemsPerRead` caps how many items one Query reads, like DynamoDB's 1 MB limit: the read
+   * stops early and reports LastEvaluatedKey even if the caller's Limit is higher.
+   */
+  constructor(private readonly options: { maxItemsPerRead?: number } = {}) {}
+
   /** The fake, typed as the client the adapters take. */
   get client(): DynamoDb {
     return this as unknown as DynamoDb
@@ -72,11 +78,28 @@ export class FakeDynamo {
         items = this.all()
           .filter((i) => i.pk === values[':pk'])
           .sort((a, b) => a.sk.localeCompare(b.sk))
+      } else if (!input.IndexName && input.KeyConditionExpression === 'pk = :pk AND begins_with(sk, :prefix)') {
+        items = this.all()
+          .filter((i) => i.pk === values[':pk'] && i.sk.startsWith(values[':prefix']!))
+          .sort((a, b) => a.sk.localeCompare(b.sk))
       } else {
         throw new Error('FakeDynamo: unsupported query')
       }
-      const { page, lastKey } = this.paged(items, input.ExclusiveStartKey as Key | undefined)
-      return { Items: page.map((i) => structuredClone(i)), LastEvaluatedKey: lastKey }
+      // Like DynamoDB: start after ExclusiveStartKey and stop once Limit (or the per-read cap, or pageSize) items
+      // are read, then report the key of the last item read as LastEvaluatedKey, even when nothing is
+      // left after it (an exact fit still gets one).
+      const start = input.ExclusiveStartKey as Key | undefined
+      if (start) items = items.filter((i) => i.sk.localeCompare(start.sk) > 0)
+      const caps = [input.Limit as number | undefined, this.options.maxItemsPerRead, this.pageSize].filter(
+        (n) => n !== undefined,
+      )
+      const cap = caps.length ? Math.min(...caps) : undefined
+      if (cap !== undefined && items.length >= cap) {
+        const read = items.slice(0, cap)
+        const last = read[read.length - 1]!
+        return { Items: read.map((i) => structuredClone(i)), LastEvaluatedKey: { pk: last.pk, sk: last.sk } }
+      }
+      return { Items: items.map((i) => structuredClone(i)) }
     }
     if (command instanceof ScanCommand) {
       // Only the admin export's filters: `pk = :pk`, and `sk = :sk AND email = :email`.
