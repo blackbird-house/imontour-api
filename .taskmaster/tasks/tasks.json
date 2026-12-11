@@ -194,7 +194,7 @@
         "testStrategy": "npx vitest run test/repo/devices.test.ts test/db/migrate.test.ts (tests written first, listed in the plan).",
         "priority": "medium",
         "dependencies": [],
-        "status": "in-progress",
+        "status": "done",
         "subtasks": []
       },
       {
@@ -205,7 +205,7 @@
         "testStrategy": "npx vitest run test/push/apns.test.ts against a fake transport.",
         "priority": "medium",
         "dependencies": [1],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
@@ -216,7 +216,7 @@
         "testStrategy": "npx vitest run test/routes test/env.test.ts test/env.examples.test.ts, then npm run build and npm run lint.",
         "priority": "medium",
         "dependencies": [2],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
@@ -227,7 +227,7 @@
         "testStrategy": "npx vitest run test/routes/devices.test.ts, then npm run build and npm run lint.",
         "priority": "medium",
         "dependencies": [3],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
@@ -238,7 +238,7 @@
         "testStrategy": "npm run format && npm test && npm run build && npm run lint && npm run openapi:check && npm run collection:check",
         "priority": "medium",
         "dependencies": [4],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
@@ -520,7 +520,7 @@
         "testStrategy": "sam validate --lint passes.",
         "priority": "high",
         "dependencies": [2],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
@@ -650,7 +650,7 @@
         "testStrategy": "Users handler test: deleting the account deletes the Cognito user; UserNotFound ignored.",
         "priority": "high",
         "dependencies": [3],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
