@@ -10,9 +10,9 @@ import type { RemoteConfigSource } from '../../application/ports/RemoteConfigSou
 export class FileRemoteConfigSource implements RemoteConfigSource {
   constructor(private readonly filePath: string) {}
 
-  async get(): Promise<{ body: unknown; etag: string }> {
+  async get(): Promise<{ body: unknown; version: string }> {
     const raw = await readFile(this.filePath)
-    const etag = `"${createHash('sha256').update(raw).digest('hex').slice(0, 16)}"`
-    return { body: JSON.parse(raw.toString('utf8')) as unknown, etag }
+    const version = createHash('sha256').update(raw).digest('hex').slice(0, 16)
+    return { body: JSON.parse(raw.toString('utf8')) as unknown, version }
   }
 }

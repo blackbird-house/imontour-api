@@ -13,7 +13,8 @@ function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
 export function configRoute(port: RemoteConfigSource): OpenAPIHono {
   const app = new OpenAPIHono()
   app.openapi(getConfig, async (c) => {
-    const { body, etag } = await port.get()
+    const { body, version } = await port.get()
+    const etag = `"${version}"`
     const headers = { ETag: etag, 'Cache-Control': 'no-cache' }
     if (matchesIfNoneMatch(c.req.header('If-None-Match'), etag)) {
       return c.body(null, 304, headers) as never

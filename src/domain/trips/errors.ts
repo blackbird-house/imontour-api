@@ -1,4 +1,4 @@
-/** Trip domain errors. The HTTP adapters map them to 409, 412, 428 and 422. */
+/** Trip domain errors. The adapters translate them for their callers (HTTP status codes live there). */
 
 import { DomainError } from '../shared/errors.js'
 

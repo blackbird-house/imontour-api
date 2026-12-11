@@ -1,4 +1,5 @@
-/** Driven port: the remote config document and its ETag. Implemented by adapters/config/FileRemoteConfigSource. */
+/** Driven port: the remote config document. Implemented by adapters/config/FileRemoteConfigSource. */
 export interface RemoteConfigSource {
-  get(): Promise<{ body: unknown; etag: string }>
+  /** The document, and a version that changes whenever the document does (the HTTP adapter's ETag). */
+  get(): Promise<{ body: unknown; version: string }>
 }
