@@ -650,7 +650,7 @@
         "testStrategy": "Users handler test: deleting the account deletes the Cognito user; UserNotFound ignored.",
         "priority": "high",
         "dependencies": [3],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
