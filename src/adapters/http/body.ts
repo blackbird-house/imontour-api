@@ -1,5 +1,5 @@
 /**
- * Request body, query and path parameter parsing, with the Hono app's error behaviour:
+ * Request body, header, query and path parameter parsing, with the Hono app's error behaviour:
  * body over 1 MB → 413, not JSON → 415, malformed JSON → 400, invalid body → ZodError (422),
  * invalid query → 400 naming the parameter, invalid path parameter → 404.
  */
@@ -59,6 +59,20 @@ export function parseJsonBody<S extends z.ZodType>(event: HttpEvent, schema: S):
 export function parseQuery<S extends z.ZodType>(event: HttpEvent, schema: S): z.output<S> {
   const result = schema.safeParse(event.queryStringParameters ?? {})
   if (!result.success) throw badRequest(describeZodError(result.error, 'query'))
+  return result.data
+}
+
+/**
+ * The request headers named by `schema`'s keys (read case-insensitively), validated by it. A failure is 400
+ * naming the header, as the Hono validation hook answered.
+ */
+export function parseHeaders<S extends z.ZodObject>(event: HttpEvent, schema: S): z.output<S> {
+  const given = Object.keys(schema.shape).flatMap((name) => {
+    const value = header(event, name)
+    return value === undefined ? [] : [[name, value] as const]
+  })
+  const result = schema.safeParse(Object.fromEntries(given))
+  if (!result.success) throw badRequest(describeZodError(result.error, 'header'))
   return result.data
 }
 

@@ -1,21 +1,34 @@
+/**
+ * Device routes (UsersFunction) through the Lambda handler over in-memory adapters. Ported from the Hono route tests
+ * (themselves ported from develop's Postgres route tests, #31): same status codes, bodies and headers.
+ */
 import { randomUUID } from 'node:crypto'
-import { beforeEach, describe, expect, it } from 'vitest'
-import { createApp, MAX_BODY_BYTES } from '../../../src/adapters/hono/App.js'
-import type { PushDeps } from '../../../src/adapters/hono/routes/devices.js'
-import { createMemoryApp, TEST_PUSH_TOPIC, TEST_PUSH_TOPIC_STAGING } from '../../helpers/memoryApp.js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MAX_BODY_BYTES } from '../../../../src/adapters/http/body.js'
+import type { PushConfig } from '../../../../src/adapters/http/routes/devices.js'
+import { FixedClock } from '../../../helpers/fakePorts.js'
+import {
+  createMemoryHandlers,
+  TEST_PUSH_TOPIC,
+  TEST_PUSH_TOPIC_STAGING,
+  type TestResponse,
+} from '../../../helpers/memoryHandlers.js'
 
 type Json = Record<string, unknown>
 
-// Ported from develop's Postgres route tests (#31): same behaviour, in-memory adapters.
-let t = createMemoryApp()
+let t = createMemoryHandlers()
 
 beforeEach(() => {
-  t = createMemoryApp()
+  t = createMemoryHandlers()
 })
 
-const body = async (res: Response) => (await res.json()) as Json
+const body = async (res: TestResponse) => res.json<Json>()
 
-async function expectError(res: Response, status: number, code: string): Promise<{ code: string; message: string }> {
+async function expectError(
+  res: TestResponse,
+  status: number,
+  code: string,
+): Promise<{ code: string; message: string }> {
   expect(res.status).toBe(status)
   const b = await body(res)
   expect(b.error).toMatchObject({ code })
@@ -42,9 +55,9 @@ const validBody = (over: Json = {}): Json => ({
 })
 
 const put = (installId: string, subject: string, json: unknown) =>
-  t.request(`/v1/me/devices/${installId}`, { method: 'PUT', as: subject, json })
+  t.call(`/v1/me/devices/${installId}`, { method: 'PUT', as: subject, json })
 const del = (installId: string, subject: string) =>
-  t.request(`/v1/me/devices/${installId}`, { method: 'DELETE', as: subject })
+  t.call(`/v1/me/devices/${installId}`, { method: 'DELETE', as: subject })
 const rowCount = async (installId: string) => (t.devices.byInstall.has(installId) ? 1 : 0)
 
 describe('PUT /v1/me/devices/{installId}', () => {
@@ -53,7 +66,7 @@ describe('PUT /v1/me/devices/{installId}', () => {
     const installId = randomUUID()
     const res = await put(installId, subject, validBody())
     expect(res.status).toBe(200)
-    expect(res.headers.get('content-type')).toBe('application/json')
+    expect(res.header('content-type')).toBe('application/json')
     expect(await body(res)).toEqual({
       ...validBody(),
       lastActiveAt: '2026-12-01T09:30:00.000Z',
@@ -62,7 +75,7 @@ describe('PUT /v1/me/devices/{installId}', () => {
     })
     // The bundle id the device registered with is its topic.
     const userId = await t.userIdFor(subject)
-    expect(await t.deps.devices.getPushTarget(userId, installId)).toEqual({
+    expect(await t.devices.getPushTarget(userId, installId)).toEqual({
       token: 'a1b2c3d4',
       environment: 'development',
       topic: TEST_PUSH_TOPIC,
@@ -87,11 +100,11 @@ describe('PUT /v1/me/devices/{installId}', () => {
     const installId = randomUUID()
     expect((await put(installId, first, validBody())).status).toBe(200)
     expect((await put(installId, second, validBody({ apnsToken: 'beef' }))).status).toBe(200)
-    expect(await t.deps.devices.getPushTarget(await t.userIdFor(first), installId)).toBeNull()
+    expect(await t.devices.getPushTarget(await t.userIdFor(first), installId)).toBeNull()
 
     expect((await del(installId, first)).status).toBe(204)
     expect(await rowCount(installId)).toBe(1)
-    expect(await t.deps.devices.getPushTarget(await t.userIdFor(second), installId)).toMatchObject({ token: 'beef' })
+    expect(await t.devices.getPushTarget(await t.userIdFor(second), installId)).toMatchObject({ token: 'beef' })
   })
 
   it('keeps unknown preference keys', async () => {
@@ -148,10 +161,10 @@ describe('PUT /v1/me/devices/{installId}', () => {
   })
 
   it('is 400 for malformed JSON, 415 for another content type, 413 above 1 MB, 401 without a token', async () => {
-    const token = await t.tokenFor(randomUUID())
+    const as = randomUUID()
     const path = `/v1/me/devices/${randomUUID()}`
     const send = (headers: Record<string, string>, bodyText: string) =>
-      t.app.request(path, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, ...headers }, body: bodyText })
+      t.call(path, { method: 'PUT', as, headers, body: bodyText })
     await expectError(await send({ 'Content-Type': 'application/json' }, '{'), 400, 'bad_request')
     await expectError(await send({ 'Content-Type': 'text/plain' }, '{}'), 415, 'unsupported_media_type')
     await expectError(
@@ -159,7 +172,7 @@ describe('PUT /v1/me/devices/{installId}', () => {
       413,
       'payload_too_large',
     )
-    await expectError(await t.request(path, { method: 'PUT', json: validBody() }), 401, 'unauthorized')
+    await expectError(await t.call(path, { method: 'PUT', json: validBody() }), 401, 'unauthorized')
   })
 })
 
@@ -170,7 +183,7 @@ describe('DELETE /v1/me/devices/{installId}', () => {
     await put(installId, subject, validBody())
     const first = await del(installId, subject)
     expect(first.status).toBe(204)
-    expect(await first.text()).toBe('')
+    expect(first.body).toBeUndefined()
     expect(await rowCount(installId)).toBe(0)
     expect((await del(installId, subject)).status).toBe(204)
     expect((await del(randomUUID(), subject)).status).toBe(204)
@@ -185,7 +198,7 @@ describe('DELETE /v1/me/devices/{installId}', () => {
   })
 
   it('is 401 without a token', async () => {
-    await expectError(await t.request(`/v1/me/devices/${randomUUID()}`, { method: 'DELETE' }), 401, 'unauthorized')
+    await expectError(await t.call(`/v1/me/devices/${randomUUID()}`, { method: 'DELETE' }), 401, 'unauthorized')
   })
 })
 
@@ -198,7 +211,7 @@ describe('DELETE /v1/me', () => {
     for (const id of mine) await put(id, subject, validBody())
     await put(theirs, bystander, validBody())
 
-    expect((await t.request('/v1/me', { method: 'DELETE', as: subject })).status).toBe(204)
+    expect((await t.call('/v1/me', { method: 'DELETE', as: subject })).status).toBe(204)
     for (const id of mine) expect(await rowCount(id)).toBe(0)
     expect(await rowCount(theirs)).toBe(1)
   })
@@ -211,15 +224,14 @@ describe('POST /v1/me/devices/{installId}/test', () => {
   })
 
   const testPush = (installId: string, subject: string) =>
-    t.request(`/v1/me/devices/${installId}/test`, { method: 'POST', as: subject })
+    t.call(`/v1/me/devices/${installId}/test`, { method: 'POST', as: subject })
 
-  /** The same app and database, with different push wiring. */
-  async function withPush(push: PushDeps, installId: string, subject: string) {
-    const app = createApp({ ...t.deps, push })
-    return app.request(`/v1/me/devices/${installId}/test`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${await t.tokenFor(subject)}` },
-    })
+  /** Registers a device on handlers with this push wiring, then asks for a test push to it. */
+  async function withPush(push: Partial<PushConfig>, installId: string, subject: string) {
+    const other = createMemoryHandlers({ push })
+    await other.call(`/v1/me/devices/${installId}`, { method: 'PUT', as: subject, json: validBody() })
+    const res = await other.call(`/v1/me/devices/${installId}/test`, { method: 'POST', as: subject })
+    return { res, sent: other.sent }
   }
 
   it("sends a literal-text push to the caller's own device and answers 200", async () => {
@@ -250,18 +262,18 @@ describe('POST /v1/me/devices/{installId}/test', () => {
     const subject = randomUUID()
     const installId = randomUUID()
     await put(installId, subject, validBody())
-    const res = await withPush({ sender: null, topics: null, testRouteEnabled: false }, installId, subject)
+    const { res } = await withPush({ sender: null, topics: null, testRouteEnabled: false }, installId, subject)
     await expectError(res, 404, 'not_found')
-    const withSender = await withPush({ ...t.deps.push, testRouteEnabled: false }, installId, subject)
-    await expectError(withSender, 404, 'not_found')
-    expect(t.sent).toHaveLength(0)
+    const withSender = await withPush({ testRouteEnabled: false }, installId, subject)
+    await expectError(withSender.res, 404, 'not_found')
+    expect(withSender.sent).toHaveLength(0)
   })
 
   it('is 503 when no sender is configured', async () => {
     const subject = randomUUID()
     const installId = randomUUID()
     await put(installId, subject, validBody())
-    const res = await withPush({ sender: null, topics: null, testRouteEnabled: true }, installId, subject)
+    const { res } = await withPush({ sender: null, topics: null, testRouteEnabled: true }, installId, subject)
     await expectError(res, 503, 'push_unavailable')
   })
 
@@ -284,17 +296,34 @@ describe('POST /v1/me/devices/{installId}/test', () => {
     expect(await rowCount(installId)).toBe(1)
   })
 
-  it('a sender that throws answers 502, not 500', async () => {
+  it('a sender that throws answers 502, not 500, and logs it with the request id', async () => {
     const subject = randomUUID()
     const installId = randomUUID()
     await put(installId, subject, validBody())
     t.pushState.result = 'throw'
-    await expectError(await testPush(installId, subject), 502, 'bad_gateway')
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const res = await t.call(`/v1/me/devices/${installId}/test`, { method: 'POST', as: subject, requestId: 'r-9' })
+      await expectError(res, 502, 'bad_gateway')
+      expect(spy).toHaveBeenCalledWith('test push failed (request r-9)', expect.any(Error))
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('sets the expiry an hour after now, from the clock', async () => {
+    const clock = new FixedClock(new Date('2026-12-11T09:00:00.000Z'))
+    const timed = createMemoryHandlers({ clock })
+    const subject = randomUUID()
+    const installId = randomUUID()
+    await timed.call(`/v1/me/devices/${installId}`, { method: 'PUT', as: subject, json: validBody() })
+    expect((await timed.call(`/v1/me/devices/${installId}/test`, { method: 'POST', as: subject })).status).toBe(200)
+    expect(timed.sent[0]!.message.expiresAt).toEqual(new Date('2026-12-11T10:00:00.000Z'))
   })
 
   it('is 404 for a non-UUID installId and 401 without a token', async () => {
     await expectError(await testPush('not-a-uuid', randomUUID()), 404, 'not_found')
-    await expectError(await t.request(`/v1/me/devices/${randomUUID()}/test`, { method: 'POST' }), 401, 'unauthorized')
+    await expectError(await t.call(`/v1/me/devices/${randomUUID()}/test`, { method: 'POST' }), 401, 'unauthorized')
   })
 })
 
@@ -310,17 +339,17 @@ describe('bundleId', () => {
 
     t.sent.length = 0
     for (const id of [dev, staging]) {
-      expect((await t.request(`/v1/me/devices/${id}/test`, { method: 'POST', as: subject })).status).toBe(200)
+      expect((await t.call(`/v1/me/devices/${id}/test`, { method: 'POST', as: subject })).status).toBe(200)
     }
     expect(t.sent.map((s) => s.target.topic)).toEqual([TEST_PUSH_TOPIC, TEST_PUSH_TOPIC_STAGING])
   })
 
   it('accepts any well-formed bundle id when the server has no push config', async () => {
-    const app = createApp({ ...t.deps, push: { sender: null, topics: null, testRouteEnabled: true } })
-    const res = await app.request(`/v1/me/devices/${randomUUID()}`, {
+    const unconfigured = createMemoryHandlers({ push: { sender: null, topics: null, testRouteEnabled: true } })
+    const res = await unconfigured.call(`/v1/me/devices/${randomUUID()}`, {
       method: 'PUT',
-      headers: { Authorization: `Bearer ${await t.tokenFor(randomUUID())}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(validBody({ bundleId: 'com.anything.else' })),
+      as: randomUUID(),
+      json: validBody({ bundleId: 'com.anything.else' }),
     })
     expect(res.status).toBe(200)
   })

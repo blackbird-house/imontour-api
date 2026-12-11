@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatEtag, parseIfMatch } from '../../../src/adapters/hono/http/errors.js'
+import { formatEtag, matchesIfNoneMatch, parseIfMatch } from '../../../src/adapters/http/etag.js'
 
 describe('formatEtag', () => {
   it('quotes the revision', () => {
@@ -30,4 +30,14 @@ describe('parseIfMatch', () => {
       expect(parseIfMatch(v)).toBe('invalid')
     },
   )
+})
+
+describe('matchesIfNoneMatch', () => {
+  it.each(['"abc"', 'W/"abc"', '*', '"zzz", "abc"', ' "abc" '])('matches %j', (v) => {
+    expect(matchesIfNoneMatch(v, '"abc"')).toBe(true)
+  })
+
+  it.each([undefined, '', '"other"', 'abc', '"abc'])('does not match %j', (v) => {
+    expect(matchesIfNoneMatch(v, '"abc"')).toBe(false)
+  })
 })
