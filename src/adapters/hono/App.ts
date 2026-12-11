@@ -1,6 +1,6 @@
 /**
- * Application factory — creates the Hono app from injected dependencies.
- * No I/O here; just wiring.
+ * The Hono app (temporary driving adapter until the Lambda handlers replace it in serverless/4.6),
+ * built from injected use cases and ports. No I/O here; just wiring.
  */
 
 import { OpenAPIHono } from '@hono/zod-openapi'
