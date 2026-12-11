@@ -391,7 +391,10 @@ template.yaml         SAM template (the app's AWS resources: table, user pool, H
 samconfig.toml        SAM CLI settings per environment (stack, profile, bucket, deploy role)
 bootstrap.yaml        per-project deploy identity (OIDC, roles, artifacts bucket)
 infra/aws/            per-project cost guardrails stack
-scripts/              aws-bootstrap.sh, aws-guardrails.sh, token, generate-openapi, generate-collection, build-legal
+scripts/              aws-bootstrap.sh, aws-guardrails.sh, token, generate-openapi, generate-collection, build-legal;
+                      claim-task.sh, autopilot.sh, resource-lock.sh (working agreement)
+docs/                 adr/, architecture/layering.md, features/ (PRDs), release/checklist.md, superpowers/ (older specs and plans)
+GLOSSARY.md           shared domain terms
 config/               remote-config.json
 env/                  per-environment variable templates
 graveyard/            retired Vercel, Supabase and Terraform-skeleton files (inert, see their READMEs)
@@ -402,19 +405,20 @@ bruno/                generated Bruno workspace with the API collection and envi
 
 ## Git workflow
 
-Three long-lived branches, promoted in one direction:
+This repo follows a working agreement (see [`CLAUDE.md`](CLAUDE.md) and [ADR 0001](docs/adr/0001-adopt-the-working-agreement.md)). Three long-lived branches are promoted in one direction:
 
 | Branch | Holds | Receives |
 |---|---|---|
-| `develop` | integrated work, always the base for new work | feature pull requests |
+| `develop` | integrated work, always the base for new work | task PRs (untagged chores) and epic PRs |
 | `staging` | what is being prepared for release | pull requests from `develop` |
 | `main` | released code only, every release is tagged `vX.Y.Z` | pull requests from `staging` |
 
-1. **Start every piece of work from `develop`:** `git switch develop && git pull && git switch -c <type>/<short-name>`. Never branch from `main` or `staging`, and never commit on `develop`, `staging` or `main` themselves, not even locally. Big pieces of work get an epic first: a branch `epic/<name>` from `develop` plus a Task Master tag `<name>` for its tasks. The epic's feature branches start from `epic/<name>` and open their pull requests into it; one pull request takes the finished epic into `develop`.
-2. **Open the pull request into `develop`.** Do not merge without review.
-3. **Promote:** open a pull request from `develop` into `staging` when you want to test the combined work there.
-4. **Release:** when `staging` is ready, open a pull request from `staging` into `main`, merge it, then tag that `main` commit (`git tag vX.Y.Z && git push origin vX.Y.Z`) and publish the release.
+1. **Epics.** Each Task Master tag gets an `epic/<tag>` branch from `develop`, with a draft PR into `develop` opened as soon as it is pushed. `develop` is merged into the epic (a merge commit, through a PR) whenever it moves.
+2. **One task, one branch.** Cut it from its epic (`develop` for an untagged chore) and name it `<type>/<task-id>-<slug>`, where type is `feature`, `fix` or `chore`. Commits are Conventional Commits (`type(scope): summary`) with a `Refs: <tag>/<id>` line.
+3. **Merge gate.** A task PR merges into its epic once CI passes (format, lint, type-check, OpenAPI/collection/legal checks) and an independent review finds nothing blocking. A PR with several commits is squash-merged; one with exactly one commit gets a merge commit.
+4. **Epic done.** The full test suite runs once (`npm test`), and its result and SHA go in the epic PR with example requests and responses. The owner merges it into `develop` with a merge commit.
+5. **Promote and release.** These are the owner's steps: a PR from `develop` into `staging`, then from `staging` into `main`, then tag `main`, then merge `main` back into `develop`. All use merge commits. Open release items are in [`docs/release/checklist.md`](docs/release/checklist.md).
 
-Use merge commits (not squash) for the promotion pull requests (`develop` into `staging`, `staging` into `main`) so the long-lived branches never diverge. Nobody pushes directly to `develop`, `staging` or `main`.
+Nobody commits or pushes directly on `develop`, `staging`, `main` or an `epic/*` branch. Task claims, the autopilot pause and ledger, and the shared-resource lock are in `scripts/claim-task.sh`, `scripts/autopilot.sh` and `scripts/resource-lock.sh`. Decisions are in [`docs/adr/`](docs/adr/README.md), the shared terms in [`GLOSSARY.md`](GLOSSARY.md) and the layers in [`docs/architecture/layering.md`](docs/architecture/layering.md).
 
 CI (`.github/workflows/ci.yml`) runs lint, format check, type-check, tests, and the OpenAPI, collection and legal-page checks on every pull request and on pushes to `develop`, `staging` and `main`. Nothing deploys today (Vercel is retired); deploys from GitHub Actions come in Phase 6 of the serverless migration.
