@@ -3,7 +3,7 @@
  * (ETag, If-Match) but nothing about DynamoDB. The operations are declared in ../contract/operations.ts.
  *
  * Each route runs: authentication, the 1 MB body limit (routes with a body), then query, path, header and body
- * validation in that order, the order the Hono app validated in.
+ * validation in that order, the order the Phase 1 app validated in.
  */
 
 import type { TripUseCases } from '../../../application/trips/TripUseCases.js'

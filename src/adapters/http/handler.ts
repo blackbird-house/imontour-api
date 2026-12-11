@@ -3,7 +3,7 @@
  * It dispatches on `event.routeKey` (e.g. `GET /v1/trips/{id}`, exactly as declared in template.yaml),
  * maps thrown errors to JSON responses and echoes the request id.
  *
- * The body limit is per route (`limitBody`), as in the Hono app: it applies to the routes that take a body
+ * The body limit is per route (`limitBody`), as in the Phase 1 app: it applies to the routes that take a body
  * (POST, PUT, PATCH), after authentication, so an unauthenticated oversized request is a 401 and a DELETE
  * with a large body still reaches its route.
  */

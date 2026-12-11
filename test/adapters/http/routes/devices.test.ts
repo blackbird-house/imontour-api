@@ -1,5 +1,5 @@
 /**
- * Device routes (UsersFunction) through the Lambda handler over in-memory adapters. Ported from the Hono route tests
+ * Device routes (UsersFunction) through the Lambda handler over in-memory adapters. Ported from the Phase 1 route tests
  * (themselves ported from develop's Postgres route tests, #31): same status codes, bodies and headers.
  */
 import { randomUUID } from 'node:crypto'

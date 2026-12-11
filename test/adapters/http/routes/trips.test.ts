@@ -1,6 +1,6 @@
 /**
  * Trip routes (TripsFunction) through the Lambda handler over in-memory use cases. Ported from the Phase 1
- * Hono/Postgres route tests (docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md): same status
+ * Phase 1 (Postgres) route tests (docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md): same status
  * codes, bodies and headers. Newest-first order across pages is deferred (plan 3.12): the in-memory store lists in
  * insertion order, and these tests compare pages with the full list, not with a date order.
  */

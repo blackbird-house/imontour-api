@@ -1,5 +1,5 @@
 /**
- * /v1/me (UsersFunction) through the Lambda handler over in-memory use cases. Ported from the Phase 1 Hono/Postgres
+ * /v1/me (UsersFunction) through the Lambda handler over in-memory use cases. Ported from the Phase 1 (Postgres)
  * route tests (docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md).
  */
 import { randomUUID } from 'node:crypto'

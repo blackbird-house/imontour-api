@@ -1,6 +1,6 @@
 /**
  * HTTP errors and the mapping from thrown errors to responses.
- * The JSON bodies are the ones the Hono app's error handler sent (the contract in openapi.yaml):
+ * The JSON bodies are the ones the Phase 1 app's error handler sent (the contract in openapi.yaml):
  * `{ ...extra, error: { code, message } }`.
  */
 
@@ -42,6 +42,9 @@ const errorBody = (code: string, message: string) => ({ error: { code, message }
 /** The JSON 404 for an unknown route or a missing resource. */
 export const notFoundResponse = (): HttpResponse => json(404, errorBody('not_found', 'Not found'))
 
+/** The JSON 500 for a failure that is not the caller's fault (also used while the composition root cannot build). */
+export const internalErrorResponse = (): HttpResponse => json(500, errorBody('internal', 'Internal server error'))
+
 /** `path: message` for the first issue, `fallback: message` when the issue has no path. */
 export function describeZodError(err: ZodError, fallback: string): string {
   const issue = err.issues[0]
@@ -76,5 +79,5 @@ export function toErrorResponse(err: unknown, requestId: string): HttpResponse {
   if (err instanceof ZodError) return json(422, errorBody('unprocessable', describeZodError(err, 'body')))
 
   console.error(`request ${requestId}:`, err)
-  return json(500, errorBody('internal', 'Internal server error'))
+  return internalErrorResponse()
 }

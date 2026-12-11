@@ -1,6 +1,6 @@
 /**
  * The public routes of SystemFunction, GET /v1/health and GET /v1/config, through the Lambda handler. Ported from
- * the Phase 1 Hono route tests. The config document is now bundled into the function (StaticRemoteConfigSource),
+ * the Phase 1 route tests. The config document is now bundled into the function (StaticRemoteConfigSource),
  * so "file missing", "file unparsable" and "ETag follows file edits" no longer exist; a failing source is still a
  * JSON 500.
  */

@@ -1,5 +1,5 @@
 /**
- * POST /v1/admin/export (AdminFunction) through the Lambda handler. Ported from the Phase 1 Hono route tests; the
+ * POST /v1/admin/export (AdminFunction) through the Lambda handler. Ported from the Phase 1 route tests; the
  * export itself (DynamoUserExportReader) has its own adapter tests.
  */
 import { randomUUID } from 'node:crypto'
@@ -93,7 +93,7 @@ describe('POST /v1/admin/export', () => {
     expect(tooBig.json()).toEqual({ error: { code: 'payload_too_large', message: 'Payload too large' } })
   })
 
-  it('reads the JSON whatever the content type, as the Hono route did', async () => {
+  it('reads the JSON whatever the content type, as the Phase 1 route did', async () => {
     const { email, asAdmin } = setup()
     vi.spyOn(console, 'info').mockImplementation(() => {})
     const res = await asAdmin(null, TEST_ADMIN_KEY, {
