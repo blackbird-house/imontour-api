@@ -527,12 +527,94 @@
         "id": 4,
         "title": "Phase 3: Plain Lambda handlers and hexagonal layers",
         "description": "HTTP kit, auth from authorizer claims, routes per domain, OpenAPI from zod-to-openapi with an empty diff. Also restructure into domain / application (use cases + ports) / adapters / handlers, move rules into the domain, add an architecture test, and fix the two trip-list bugs (pagination skips one trip per page; list not newest-first across pages); also fix the admin export (scans without paging) and account deletion (ignores DynamoDB UnprocessedItems).",
-        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Test-first. Route contract test between template.yaml, operations.ts and handlers. Remove hono deps at the end.\n\nAdded 2026-12-11 after the Phase 1 architecture review: plan items 3.7-3.12 (layers, rules into domain and use cases, no HTTP/DynamoDB terms in the domain, one composition root, architecture test, trip-list bug fixes). Decide with the user whether devices are wired or DynamoDeviceRepository is deleted.\n\nAdded 2026-12-11 after the merge of develop (#31): plan items 3.13 (admin export reads by Query with paging, finds users by email without a full scan) and 3.14 (account deletion retries UnprocessedItems with backoff and fails if items remain).",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Test-first. Route contract test between template.yaml, operations.ts and handlers. Remove hono deps at the end.\n\nAdded 2026-12-11 after the Phase 1 architecture review: plan items 3.7-3.12 (layers, rules into domain and use cases, no HTTP/DynamoDB terms in the domain, one composition root, architecture test, trip-list bug fixes). Decide with the user whether devices are wired or DynamoDeviceRepository is deleted.\n\nAdded 2026-12-11 after the merge of develop (#31): plan items 3.13 (admin export reads by Query with paging, finds users by email without a full scan) and 3.14 (account deletion retries UnprocessedItems with backoff and fails if items remain).\n\nSplit 2026-12-11 into subtasks (autopilot). Work happens on epic/serverless, which is stacked on epic/native-social-sign-in because Phase 3 must carry the native sign-in code (src/handlers/authTriggers.ts, src/auth/*, DynamoUsedTokenStore, the Cognito deletion wiring). Devices: push stage 1 is merged and in use, so devices are wired into the new handlers, not deleted.",
         "testStrategy": "npx vitest run; npm run openapi:check shows no diff apart from the issuer. Architecture test passes; use-case unit tests need no AWS; list pagination returns every trip exactly once, newest first. A multi-page user is exported whole; account deletion with throttled batch writes still deletes everything or fails loudly.",
         "priority": "high",
         "dependencies": [3],
-        "status": "pending",
-        "subtasks": []
+        "status": "in-progress",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "HTTP kit and auth from authorizer claims",
+            "description": "3.1 and 3.2: src/adapters/http/* (event, response, errors, body, auth, handler) test-first with fake APIGatewayProxyEventV2 events; claims from requestContext.authorizer.jwt.claims; APP_ENV=local falls back to JwtVerifier. New files only.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "pending",
+            "dependencies": [],
+            "testStrategy": "Fake APIGatewayProxyEventV2 events: 400, 415, 413, 422 naming the field, 404 on unknown routeKey, domain errors map to today's codes, x-request-id echoed; authorizer claims path and the APP_ENV=local fallback."
+          },
+          {
+            "id": 2,
+            "title": "Account deletion retries UnprocessedItems",
+            "description": "3.14: DynamoUserRepository.remove retries UnprocessedItems with exponential backoff and throws if items remain. Fake-client tests.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "pending",
+            "dependencies": [],
+            "testStrategy": "Fake client returning UnprocessedItems: everything deleted in the end; a client that never succeeds makes remove throw."
+          },
+          {
+            "id": 3,
+            "title": "Trip list pagination returns every trip",
+            "description": "3.12 first bug: query Limit: limit and use LastEvaluatedKey as is (or a cursor from the last item), so no trip is skipped between pages. Fake-client test: 5 trips, page size 2 gives 2+2+1, each id once. No template change.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "pending",
+            "dependencies": [],
+            "testStrategy": "Fake client: 5 trips, page size 2 gives 2+2+1 with every id once; a page truncated at 1 MB still returns a cursor."
+          },
+          {
+            "id": 4,
+            "title": "Admin export reads every page",
+            "description": "3.13 without a new GSI: read a user's data with Query on pk = USER#<id> following LastEvaluatedKey; the email lookup scan follows every page. Fake-client tests with several pages. A GSI for the email lookup is deferred (subtask 9).",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "pending",
+            "dependencies": [],
+            "testStrategy": "Fake client with several pages: a user with more than one page of items is exported whole; two users with the same email are both found."
+          },
+          {
+            "id": 5,
+            "title": "Layers and rules into domain and use cases",
+            "description": "3.7 to 3.9: move use cases to application/<area>, ports next to them, implementations to adapters/; split src/auth into ports and adapters/auth; revision rule, summarize and document limits in the domain; RevisionRequired, expectedRevision, opaque cursor, Clock and IdGenerator ports. Behaviour unchanged; all tests stay green.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "pending",
+            "dependencies": [2, 3, 4],
+            "testStrategy": "Behaviour unchanged: the existing suite stays green; use-case unit tests need no AWS."
+          },
+          {
+            "id": 6,
+            "title": "Routes, handlers, container and OpenAPI without Hono",
+            "description": "3.3 to 3.6 and 3.10: port routes per domain onto the HTTP kit, src/handlers/{trips,users,system,admin}.ts and container.ts matching template.yaml, users handler uses createIdentityProviderAdmin(config.userPoolId), devices wired; operations.ts with zod-to-openapi and an empty openapi.yaml diff apart from the issuer; route contract test against template.yaml; delete src/application/App.ts and api/*.ts.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "pending",
+            "dependencies": [1, 5],
+            "testStrategy": "Handler tests per route with in-memory repositories; npm run openapi:check shows no diff apart from the issuer; the route contract test matches template.yaml."
+          },
+          {
+            "id": 7,
+            "title": "Architecture test and remove Hono",
+            "description": "3.11 and 3.15: a vitest test that fails on imports against the layer rule; remove hono and @hono/zod-openapi; grep -r hono src test scripts is empty; update docs/architecture/layering.md and CLAUDE.md.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "pending",
+            "dependencies": [6],
+            "testStrategy": "The architecture test fails on a wrong import; grep -r hono src test scripts is empty."
+          },
+          {
+            "id": 8,
+            "title": "Trips newest-first across pages (needs a GSI)",
+            "description": "3.12 second bug: needs a sort key on updatedAt (a GSI), which changes template.yaml and the table's provisioned capacity. Deferred: the owner decides the GSI and its capacity within the $10/month cap.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "deferred",
+            "dependencies": [],
+            "testStrategy": "Updating an old trip puts it first on page 1."
+          },
+          {
+            "id": 9,
+            "title": "Admin export finds users by email without a scan (needs a GSI)",
+            "description": "3.13 second half: a GSI keyed on the normalized email of PROFILE items, so the export stops scanning the table. Changes template.yaml and provisioned capacity. Deferred: the owner decides the GSI and its capacity within the $10/month cap.",
+            "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3.",
+            "status": "deferred",
+            "dependencies": [],
+            "testStrategy": "Two users with the same email are both found with a Query on the GSI."
+          }
+        ]
       },
       {
         "id": 5,
