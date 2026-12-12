@@ -631,11 +631,11 @@
         "id": 6,
         "title": "Deploy dev and verify",
         "description": "Secrets via SOPS + age pushed to SSM by script, deploy dev, run the contract suite against it, check costs by CLI.",
-        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 5 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Nothing set up in the console. Added 2026-12-11: depends on serverless/8, which adds the lsi1 index to template.yaml; the dev table must be created with it (ADR 0002).",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 5 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Nothing set up in the console. Added 2026-12-11: depends on serverless/8, which adds the lsi1 index to template.yaml; the dev table must be created with it (ADR 0002). Status 2026-12-12: dev deployed (5.2) and its cost settings checked (5.4); 5.3 checked without a token (health, config ETag, 401 from API Gateway with no Lambda invocation, 404s). Deferred: waits on the owner. 5.1 needs the owner's age keys, .sops.yaml and the secret values; 5.3 needs a real Cognito token, so Apple or Google sign-in set up first (native-social-sign-in/8). Resume with those: run scripts/aws-secrets.sh dev, then test/api/contract.test.ts against the dev URL.",
         "testStrategy": "test/api/contract.test.ts passes against the dev URL with a Cognito test user; 401 comes from API Gateway.",
         "priority": "high",
         "dependencies": [5, 8],
-        "status": "pending",
+        "status": "deferred",
         "subtasks": []
       },
       {
@@ -646,7 +646,7 @@
         "testStrategy": "CI green on a pull request; README describes the new setup.",
         "priority": "medium",
         "dependencies": [6],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
