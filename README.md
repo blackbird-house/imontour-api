@@ -2,7 +2,7 @@
 
 REST backend for the Imontour iOS/macOS trip-planning app. It is a **document store**: it saves, versions and returns trip documents per user. All trip rules (colors, timing, validation of itineraries) are applied by the client; the server only checks the document shape.
 
-TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFormation/SAM ([`template.yaml`](template.yaml)). The move from Vercel and Postgres is in progress: see the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Phases 1 and 2 (removing Postgres and Vercel, the SAM template) are done. In Phase 3 the routes moved from Hono to a small Lambda HTTP kit (`src/adapters/http/`) with one entry point per function (`src/handlers/`); DynamoDB Local (Phase 4) and the deploys come next.
+TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFormation/SAM ([`template.yaml`](template.yaml)). The move from Vercel and Postgres is in progress: see the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Phases 1 and 2 (removing Postgres and Vercel, the SAM template) are done. In Phase 3 the routes moved from Hono to a small Lambda HTTP kit (`src/adapters/http/`) with one entry point per function (`src/handlers/`); Phase 4 (local development on DynamoDB Local) is done; dev is deployed, and the CI and deploy workflows (Phase 6) are in place for it (see [CI and deploys](#ci-and-deploys)).
 
 - Design: [docs/superpowers/specs/2026-10-20-imontour-api-design.md](docs/superpowers/specs/2026-10-20-imontour-api-design.md)
 - Plan: [docs/superpowers/plans/2026-10-20-imontour-api.md](docs/superpowers/plans/2026-10-20-imontour-api.md)
@@ -12,16 +12,39 @@ TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFor
 - Profiles and follow: [docs/follow/decisions.md](docs/follow/decisions.md) and [docs/ios-follow-answers.md](docs/ios-follow-answers.md), the same for the app's follow request
 - Legal: [docs/legal](docs/legal/README.md), data inventory, privacy policy, terms, App Store privacy labels. Served at `/privacy` and `/terms` once finished (`npm run legal`)
 
+## Architecture
+
+```
+iOS app --Bearer JWT--> API Gateway HTTP API --> Lambda (trips, users, system, admin) --> DynamoDB (one table)
+    |                     checks the token                  |
+    +--Apple/Google--> Cognito user pool <-- account deletion +--> SSM Parameter Store (secrets), APNs
+```
+
+Everything is created from [`template.yaml`](template.yaml), one stack per environment in its own AWS project. The code is hexagonal (see [layering](docs/architecture/layering.md) and [Project layout](#project-layout)).
+
 ## Quick start (local)
 
-> **Local server: not available until Phase 4** of the serverless migration. The Postgres-based local server (`npm run dev`, `npm run local`, `npm run db:up`) was removed in Phase 1; Phase 4 brings it back with DynamoDB Local and `sam local start-api`. Until then the commands below describe the target workflow.
-
-Prerequisites: Node 22, the exact version in `.nvmrc` (`nvm use`), and the npm version in `package.json` `packageManager`.
+Prerequisites: Node 22, the exact version in `.nvmrc` (`nvm use`), the npm version in `package.json` `packageManager`, and Docker (for DynamoDB Local).
 
 ```sh
 npm ci
 cp env/local.env.example .env     # then set AUTH_JWT_SECRET to any local value
+npm run local                     # starts DynamoDB Local, creates the table, serves the API on http://localhost:3000
 ```
+
+`npm run local` runs `npm run dynamo:up` (below), then `scripts/local-server.ts`: one Node process that serves every route in [`template.yaml`](template.yaml) with **the same Lambda handlers that are deployed** (`src/handlers/*.ts`), turning each HTTP request into the API Gateway event the handler would receive. It reads `.env`, refuses to start unless `APP_ENV=local` and `AWS_ENDPOINT_URL_DYNAMODB` is set to a local address (`localhost`, `127.0.0.1`, `host.docker.internal`), so it does not reach real AWS, and a route no function serves answers `404 {"message":"Not Found"}` like API Gateway. There is no gateway authorizer, so with `APP_ENV=local` the handlers verify the bearer token themselves (HS256, `AUTH_JWT_SECRET`). Code changes need a restart.
+
+Why not `sam local start-api`? SAM only overrides environment variables the template already declares, so it cannot give the functions `AWS_ENDPOINT_URL_DYNAMODB` or `AUTH_JWT_SECRET` (found by trying it: the health check went to real AWS). Supporting it would mean declaring local-only variables in `template.yaml`, which is deployed, so that stays an owner decision.
+
+### DynamoDB Local
+
+| Command | What it does |
+|---|---|
+| `npm run dynamo:up` | `docker compose up -d --wait` (the `amazon/dynamodb-local` image on `127.0.0.1:8000`, in-memory, see [`docker-compose.yml`](docker-compose.yml)), then `dynamo:init` |
+| `npm run dynamo:init` | creates the table `DYNAMODB_TABLE` (default `imontour-local`) if it is missing, with the keys and TTL attribute read from the `Table` resource in [`template.yaml`](template.yaml), so local and deployed tables cannot drift. Safe to repeat. Refuses any endpoint that is not local |
+| `npm run dynamo:down` | `docker compose down`. The data is in memory, so this empties it |
+
+The endpoint is `AWS_ENDPOINT_URL_DYNAMODB` (default `http://127.0.0.1:8000`). Other scripts: `npm run sam:build` (`sam build`; `npm run build` is the type-check), `npm run deploy:dev` / `deploy:prod` (`sam build && sam deploy --config-env <env>`; the owner's step, see [Deploying](#deploying)) and `npm run logs:dev` (`sam logs --tail`).
 
 In another terminal, get a local token and call the API:
 
@@ -100,11 +123,11 @@ curl -s -X PATCH $BASE/v1/me \
 
 `APP_ENV` selects the environment: `local`, `dev`, `staging` or `prod`. Each deployed environment is its own AWS project (account) in `eu-north-1`, see [AWS account setup](#aws-account-setup-sam-migration). Templates of the variables each one reads live in [`env/`](env/) (`local.env.example`, `dev.env.example`, `staging.env.example`, `prod.env.example`).
 
-**Nothing is set by hand.** Deployed values come from [`template.yaml`](template.yaml); secrets are committed encrypted with SOPS + age (`secrets/<env>.enc.yaml`) and pushed to SSM Parameter Store by script (Phase 5 of the plan). `.env` and `.env.*` are git-ignored; only the `env/*.example` templates are committed.
+**Nothing is set by hand.** Deployed values come from [`template.yaml`](template.yaml); secrets are committed encrypted with SOPS + age (`secrets/<env>.enc.yaml`) and pushed to SSM Parameter Store by `scripts/aws-secrets.sh` (see [`secrets/README.md`](secrets/README.md)). `.env` and `.env.*` are git-ignored; only the `env/*.example` templates are committed.
 
 | Environment | AWS project (CLI profile) | Deployed from |
 |---|---|---|
-| local | none (DynamoDB Local, Phase 4) | your machine |
+| local | none (DynamoDB Local, `npm run local`) | your machine |
 | dev | `imontour-dev` | `develop` branch |
 | staging | `imontour-staging` | `staging` branch |
 | prod | `imontour-prod` | `v*` tags |
@@ -126,7 +149,7 @@ curl -s -X PATCH $BASE/v1/me \
 | `USER_POOL_ID` | no | dev, staging, prod (users function) | Cognito user pool whose user `DELETE /v1/me` deletes. Set by `template.yaml` | none |
 | `APPLE_AUDIENCES`, `GOOGLE_AUDIENCES` | no | sign-in trigger function only | Comma-separated allowed `aud` of Apple and Google ID tokens; from the `AppleAudiences`/`GoogleAudiences` template parameters. Empty: that provider is off | none |
 | `SECRETS_PATH` | dev, staging, prod (users and admin functions) | dev, staging, prod | SSM parameter path the secrets are read from at cold start, e.g. `/imontour/dev/`. Set by `template.yaml` | none |
-| `AWS_ENDPOINT_URL_DYNAMODB` | local only | local | DynamoDB Local endpoint, read by the AWS SDK | none |
+| `AWS_ENDPOINT_URL_DYNAMODB` | local only | local | DynamoDB Local endpoint, read by the AWS SDK. In `.env` it is `http://127.0.0.1:8000`; `npm run local` refuses to start without it. Also set locally: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (any value; the SDK wants credentials, DynamoDB Local ignores them) | `http://127.0.0.1:8000` (scripts and tests) |
 
 **Secrets, deployed:** the `APPLE_*`, `APNS_*` and `ADMIN_API_KEY` values are not environment variables in AWS (CloudFormation cannot put SecureStrings into them). At cold start the users function reads `apple/team-id`, `apple/key-id`, `apple/private-key`, `apple/client-id`, `apns/team-id`, `apns/key-id`, `apns/private-key` and `apns/topics`, and the admin function reads `admin-api-key`, as SecureString parameters under `SECRETS_PATH` (`GetParameters` by exact name, decrypted; `src/handlers/container.ts`). SSM is then the only source: a parameter that does not exist leaves its feature off, as an unset variable does. With `APP_ENV=local` nothing is read from SSM and the environment variables above apply.
 
@@ -277,10 +300,10 @@ One-time setup for the AWS account the SAM stack deploys to (`eu-north-1`).
 - GitHub Actions OIDC provider. No access keys are stored anywhere.
 - `imontour-github-deploy`: assumed by GitHub Actions only on that project's trigger (see below). It can only run change sets on `imontour-api-*` stacks, write to the artifacts bucket, and pass the execution role to CloudFormation.
 - `imontour-cfn-execution`: the role CloudFormation uses (`sam deploy --role-arn`) to create Lambda, DynamoDB, API Gateway, Cognito, logs and `imontour-api-*` function roles. Every function role it creates must carry the `imontour-api-function-boundary` permissions boundary (DynamoDB on `imontour-*` tables, logs, X-Ray, and reading SSM parameters under `/imontour/`). Only `AWSLambdaBasicExecutionRole` and `AWSXRayDaemonWriteAccess` may be attached, and roles may only be passed to Lambda. So a deploy from `develop` cannot create an admin role. **`template.yaml` must set `Globals.Function.PermissionsBoundary`** to the stack output `FunctionBoundaryArn`, or deploys fail.
-- `imontour-cfn-execution` may also set up log delivery (`logs:CreateLogDelivery` and friends, which take no resource ARN), which the HTTP API's access logs need.
+- `imontour-cfn-execution` may also expand the SAM transform (`cloudformation:CreateChangeSet` on `transform/Serverless-2016-10-31` only), which `sam deploy --role-arn` needs, tag the HTTP APIs and their stages (`apigateway:TagResource`/`UntagResource`, which the GET/POST/… actions don't cover), and set up log delivery (`logs:CreateLogDelivery` and friends, which take no resource ARN), which the HTTP API's access logs need.
 - An artifacts bucket that deletes objects after 30 days. Use it as `s3_bucket` in `samconfig.toml` instead of `resolve_s3`.
 
-Deployed in all three projects (2026-12-11). **Re-run it in each project before the first app deploy**: the SSM read in the boundary and the log-delivery permissions were added after that (Phase 2.1). To deploy or update it in one project (safe to re-run):
+Deployed in all three projects (2026-12-11); dev updated 2026-12-12. **Re-run it in staging and prod before their first app deploy**: the SSM and Cognito permissions in the boundary, log delivery, the SAM transform and API Gateway tagging were added after that. To deploy or update it in one project (safe to re-run):
 
 ```sh
 scripts/aws-bootstrap.sh <dev|staging|prod>
@@ -302,13 +325,58 @@ It creates the CloudFormation service role `imontour-guardrails-cfn`, the stack 
 
 ## Deploying
 
-Deploys go through CloudFormation: `sam deploy` with the stack `imontour-api-<env>` and the role from that project's bootstrap stack, from GitHub Actions on the environment's trigger (`develop`, `staging`, `v*` tags). This is being built in Phases 2 and 6 of the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md); nothing is deployed yet.
+Deploys go through CloudFormation: `sam deploy` with the stack `imontour-api-<env>` and the role from that project's bootstrap stack. GitHub Actions does it on the environment's trigger (`develop`, `staging`, `v*` tags, see [CI and deploys](#ci-and-deploys)); it can also be done by hand for dev, as below. To deploy from a laptop you need the tools `brew install aws/tap/aws-sam-cli sops age` and a signed-in profile (`aws login --profile imontour-<env>`, [account setup](docs/aws-account-setup.md)). Dev is live since 2026-12-12 at `https://t7tass5tdd.execute-api.eu-north-1.amazonaws.com` (stack outputs in the [plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md), 5.2).
 
-[`template.yaml`](template.yaml) takes one parameter, `Stage` (`dev`, `staging` or `prod`), and creates per stage: the table `imontour-<stage>` (provisioned capacity inside the free tier: dev and staging 5 RCU/5 WCU, prod 15/15, no secondary index; retained if the stack is deleted, deletion protection in prod), the Cognito user pool and iOS client (retained), the HTTP API `imontour-<stage>-api` with the Cognito JWT authorizer, stage throttling (dev/staging 10 rps burst 20, prod 50 rps burst 100) and access logs, four functions `imontour-<stage>-{trips,users,system,admin}` (Node 22, arm64, 256 MB, esbuild bundles of `src/handlers/*.ts`), and 14-day log groups. Health, config and admin export are public at the gateway (admin checks its own key). Secrets are SecureString parameters under `/imontour/<stage>/`, read at cold start: the users function may read only `apple/*` and `apns/*`, the admin function only `admin-api-key`. `sam build` bundles `src/handlers/{trips,users,system,admin,authTriggers}.ts` with esbuild, which SAM finds only on `PATH`: after `npm ci`, run `PATH="$PWD/node_modules/.bin:$PATH" sam build` (esbuild is a dev dependency). `sam validate --lint` checks the template.
+[`template.yaml`](template.yaml) takes one parameter, `Stage` (`dev`, `staging` or `prod`), and creates per stage: the table `imontour-<stage>` (provisioned capacity inside the free tier: dev and staging 5 RCU/5 WCU, prod 15/15, one local secondary index `lsi1` that shares the table's capacity; retained if the stack is deleted, except when the deploy that creates it fails, deletion protection in prod), the Cognito user pool and iOS client (retained the same way), the HTTP API `imontour-<stage>-api` with the Cognito JWT authorizer, stage throttling (dev/staging 10 rps burst 20, prod 50 rps burst 100) and access logs, four functions `imontour-<stage>-{trips,users,system,admin}` (Node 22, arm64, 256 MB, esbuild bundles of `src/handlers/*.ts`), and 14-day log groups. Health, config and admin export are public at the gateway (admin checks its own key). Secrets are SecureString parameters under `/imontour/<stage>/`, read at cold start: the users function may read only `apple/*` and `apns/*`, the admin function only `admin-api-key`. `sam build` bundles `src/handlers/{trips,users,system,admin,authTriggers}.ts` with esbuild, which SAM finds only on `PATH`: after `npm ci`, run `PATH="$PWD/node_modules/.bin:$PATH" sam build` (esbuild is a dev dependency). `sam validate --lint` checks the template.
 
 [`samconfig.toml`](samconfig.toml) holds one section per environment: stack `imontour-api-<env>`, Region `eu-north-1`, the local `aws login` profile `imontour-<env>`, and that project's artifacts bucket and `imontour-cfn-execution` role (from its `imontour-bootstrap` stack outputs). Staging and prod show the change set and ask before applying it; dev applies straight away. To deploy (the owner's step): `sam build && sam deploy --config-env dev`. `sam validate` (lint on by default) checks the template now.
 
+### Deploying dev by hand
+
+On the stop list: the owner runs these, signed in with `aws login --profile imontour-dev`. In order:
+
+1. **Guardrails** (`scripts/aws-guardrails.sh dev <alert-email>`): the $2 budget and the alarms. Already deployed; re-run only to change them.
+2. **Bootstrap** (`scripts/aws-bootstrap.sh dev`): brings `imontour-bootstrap` up to date with [`bootstrap.yaml`](bootstrap.yaml) (IAM only, free). Needed once before the first app deploy.
+3. **Secrets** (optional for a first deploy: a missing secret only turns its feature off): `scripts/aws-secrets.sh dev --dry-run`, then `scripts/aws-secrets.sh dev`. See [`secrets/README.md`](secrets/README.md).
+4. **App**: `npm ci`, then `npm run deploy:dev` (`sam build && sam deploy --config-env dev`). Then `aws cloudformation describe-stacks --stack-name imontour-api-dev --profile imontour-dev --query 'Stacks[0].Outputs'` lists the API URL, user pool, client id, issuer and table name.
+
+To remove it again: `sam delete --stack-name imontour-api-dev --profile imontour-dev --region eu-north-1`. The table and the user pool stay (they are retained); delete them separately if you mean to.
+
 The previous setup (Vercel functions, Supabase Postgres, `npm run migrate`) is retired; its files are in [`graveyard/vercel/`](graveyard/vercel/README.md) and [`graveyard/supabase/`](graveyard/supabase/README.md), and the old deploy steps are in git history (this README at commit `b422991`). The Supabase project itself still exists but nothing deploys to it.
+
+### CI and deploys
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | every pull request, pushes to `main`, and inside `deploy.yml` | format, lint, type-check, tests (with DynamoDB Local), OpenAPI, collection and legal checks; `sam validate --lint` and `sam build`. No AWS credentials |
+| [`deploy.yml`](.github/workflows/deploy.yml) | pushes to `develop`, `staging` and `v*` tags; by hand (`workflow_dispatch`) on one of those refs | runs `ci.yml`, builds in a job with no AWS access, then `sam deploy`s the artifact to dev, staging or prod |
+| [`release-please.yml`](.github/workflows/release-please.yml) | pushes to `main` | keeps the release PR open; when a release is created, starts `deploy.yml` on the new tag |
+
+- **No stored keys.** The deploy job signs in with GitHub OIDC as `imontour-github-deploy` in that environment's project, which trusts only its own ref, in GitHub's immutable form (`repo:<owner>@<id>/<repo>@<id>:ref:...`, see `scripts/aws-bootstrap.sh`). Do not put `environment:` on the job: GitHub would change the token's subject and the role would refuse it.
+- **Settings** come from [`samconfig.toml`](samconfig.toml), as they do locally; the workflow writes its credentials to the same profile name, `imontour-<env>`.
+- **Merging is deploying.** A merge into `develop` deploys dev, a promotion into `staging` deploys staging, and merging the release PR deploys prod. There is no confirmation step (the change set is applied straight away).
+- **npm never runs next to credentials:** the build job has no `id-token`; the deploy job runs nothing from the repo or npm, only `sam deploy` on the built artifact with `samconfig.toml`.
+- **Prod:** release-please tags `vX.Y.Z` with the workflow token, and such a tag starts no `push` workflow, so `release-please.yml` dispatches `deploy.yml` on the tag. A tag that is not on `main` is refused.
+- **Secrets are not deployed by CI.** The owner runs `scripts/aws-secrets.sh <env>` from a laptop (the age keys stay there). A function reads them at its next cold start.
+- **Before an environment's first CI deploy:** guardrails and bootstrap must be up to date in that project (`scripts/aws-guardrails.sh`, `scripts/aws-bootstrap.sh <env>`), with the same `bootstrap.yaml` as the branch being deployed. The trusted OIDC subject was corrected in `serverless/7`, so **every project bootstrapped before that (dev included) needs one more run**, or GitHub's sign-in is refused.
+- **Redeploy or roll back:** run `deploy` again from the Actions tab (or `gh workflow run deploy.yml --ref <ref>`) on `develop`, `staging` or a `v*` tag. GitHub offers this only once `deploy.yml` is on `main`. An older tag runs its own copy of the workflow and template, and `v0.1.0` has none. A failed stack update rolls back on its own.
+
+**Set by hand in GitHub** (it cannot be kept in this repo): Settings → Actions → General → Workflow permissions → "Allow GitHub Actions to create and approve pull requests" (release-please needs it). Recommended: a ruleset for `v*` tags that limits who can create, move and delete them (anyone who can push such a tag can deploy prod; the workflow's check that the tag is on `main` only catches mistakes; release-please must stay allowed to create them), and required status checks (`verify`, `sam`) on `develop` and `staging` (not on `main`: CI does not run on release-please's PR).
+
+### Costs and free tier
+
+All three environments together must stay under **$10/month** (dev $2, staging $2, prod $6; budgets email before that). Region eu-north-1.
+
+| Service | Used for | Free allowance | Beyond it |
+|---|---|---|---|
+| Lambda | the functions | 1M requests and 400,000 GB-seconds a month, always free | per request and GB-second |
+| DynamoDB | the table, provisioned 5/5 + 5/5 + 15/15 | 25 read and 25 write units and 25 GB, always free | per unit-hour: do not raise capacity without checking the cap |
+| API Gateway HTTP API | the API | **not always free**: credits pay while the projects are on the Free plan (until 2027-06-08) | about $1 per million requests |
+| Cognito (Lite) | sign-in | 10,000 monthly active users | per active user |
+| CloudWatch | logs (14 days), alarms | 5 GB of logs and 10 alarms | per GB and alarm |
+| SSM, SNS, Budgets | secrets, alert emails | standard parameters, 1,000 emails, budgets without actions: free | |
+| S3 | SAM build artifacts, deleted after 30 days | none needed: cents at most | per GB |
+| GitHub Actions | CI and deploys | free for this public repository | |
 
 ### Updating the config document
 
@@ -317,7 +385,8 @@ Edit `config/remote-config.json` and ship it with a deploy: the system function 
 ## Testing
 
 ```sh
-npm test            # vitest (everything)
+npm test            # vitest (everything; the DynamoDB Local suite is skipped if it is not running)
+npm run test:local  # same, under the shared-resource lock, for runs that use DynamoDB Local
 npm run test:api    # only the black-box HTTP suite in test/api
 npm run test:coverage  # vitest with v8 coverage of src/ (text table + HTML report in coverage/)
 npm run lint        # eslint
@@ -326,13 +395,23 @@ npm run format      # prettier --write . (config in .prettierrc.json; docs and R
 npm run format:check # prettier --check . (what CI runs; fails if any file is unformatted)
 ```
 
-Tests need no database or Docker. The route, repository and auth tests that ran on Postgres were removed in Phase 1; the behaviours they covered are listed in [the removed-tests note](docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md). The route behaviours are ported as handler tests (`test/adapters/http/routes/`, through `defineRoutes` over in-memory use cases from `test/helpers/memoryHandlers.ts`); the repository ones follow in Phase 4 (DynamoDB Local). `test/handlers/contract.test.ts` checks that `template.yaml`, the contract (`operations.ts`) and the handlers' route tables list the same routes.
+Most tests need no database or Docker. The route, repository and auth tests that ran on Postgres were removed in Phase 1; the behaviours they covered are listed in [the removed-tests note](docs/superpowers/plans/2026-12-11-serverless-phase1-removed-tests.md). The route behaviours are ported as handler tests (`test/adapters/http/routes/`, through `defineRoutes` over in-memory use cases from `test/helpers/memoryHandlers.ts`). `test/handlers/contract.test.ts` checks that `template.yaml`, the contract (`operations.ts`) and the handlers' route tables list the same routes.
+
+**DynamoDB Local suite.** `test/adapters/dynamo/DynamoLocal.test.ts` runs the Dynamo adapters against real DynamoDB Local (concurrent first sign-ins make one user, a token is claimed once, revision checks, a device moves between accounts, account deletion and export across more than one 25-item batch), because the in-memory fake in `test/helpers/fakeDynamo.ts` only models what the adapters send. Each run creates its own table (`imontour-test-<uuid>`, same keys as `template.yaml`) and drops it afterwards. If nothing answers at `AWS_ENDPOINT_URL_DYNAMODB`, the suite is **skipped** and a `[dynamo-local]` line says how to start it:
+
+```sh
+npm run dynamo:up
+npm run test:local     # or: scripts/resource-lock.sh run --owner <tag>/<id> -- npm test
+npm run dynamo:down
+```
+
+The container is a shared resource: wrap runs that use it in `scripts/resource-lock.sh run` (`test:local` does), so two sessions do not use it at once. CI starts its own, so the suite runs there too.
 
 ### Black-box API tests (`test/api`)
 
 `test/api` talks to a base URL over **real HTTP** and checks the whole contract: config ETag/304, auth failures, the trip lifecycle with `ETag`/`If-Match`/`Location`, pagination, 412/413/415/422/428, per-user isolation, `/v1/me` and the error shape.
 
-- **Default (`npm test`, CI):** skipped. Running it against a local server comes back in Phase 4.
+- **Default (`npm test`, CI):** skipped. To run it against the local server (`npm run local`; also set `API_TEST_TOKEN_OTHER=$(npm run -s token <another-uuid>)`): `API_BASE_URL=http://localhost:3000 API_TEST_TOKEN=$(npm run -s token) API_TEST_ALLOW_REMOTE=1 npm run test:api` (the opt-in is needed even for localhost).
 - **Remote:** to check a running server (dev or staging), set all of:
 
   ```sh
@@ -380,19 +459,19 @@ Notes for client generation:
 
 It is stored as OpenCollection YAML, which needs Bruno 3.0 or newer. In Bruno: open the workspace dropdown (top left), choose **Open workspace**, select the `bruno/` folder, then pick an environment in the collection.
 
-| Environment | `baseUrl`                           | Notes                                                              |
-| ----------- | ----------------------------------- | ------------------------------------------------------------------ |
-| `local`     | `http://localhost:3000`             | token: `npm run -s token`                                          |
-| `dev`       | `https://imontour-api.vercel.app`   | the only deployed environment for now (single Vercel environment)  |
-| `staging`   | `https://imontour-staging.invalid`  | placeholder: set the real URL in `src/bruno.ts` once it exists     |
-| `prod`      | `https://imontour-prod.invalid`     | placeholder, same                                                  |
+| Environment | `baseUrl`                                                 | Notes                                                                |
+| ----------- | --------------------------------------------------------- | -------------------------------------------------------------------- |
+| `local`     | `http://localhost:3000`                                   | token: `npm run -s token`                                            |
+| `dev`       | `https://t7tass5tdd.execute-api.eu-north-1.amazonaws.com` | the `imontour-api-dev` stack's API Gateway URL (its `ApiUrl` output) |
+| `staging`   | `https://imontour-staging.invalid`                        | placeholder: set the real URL in `src/bruno.ts` once it exists       |
+| `prod`      | `https://imontour-prod.invalid`                           | placeholder, same                                                    |
 
 Variables: `baseUrl` (per environment), the secrets `token`, `adminApiKey` (the **Admin** folder's operator export) and `appleAuthCode` (optional, for **Delete the account**), and `tripId` / `etag`, which the trip requests set themselves (run **Create a trip** first). Secret values are entered in Bruno per environment and are never written to the repo.
 
 Getting a `token`:
 
 - **Local server:** `npm run -s token` prints one.
-- **Deployed API:** sign in a Cognito test user once the user pool exists (Phase 2 of the serverless migration). The `dev` URL in the table above points at the retired Vercel deployment; the Bruno environments get the API Gateway URLs in Phase 6.
+- **Deployed API:** users are created only by native Apple or Google sign-in (there is no password flow), so sign in from a simulator build against dev and copy its Cognito ID token. That waits on the owner's Apple and Google setup (`native-social-sign-in/8`). `dev` uses the stack's API Gateway URL until the custom domain exists ([backlog](docs/backlog.md) 1).
 
 **Replace a trip** needs the current ETag in `If-Match` (send it back exactly as received, weak or strong); the trip requests fill `etag` for you. Renaming does not use `If-Match`.
 
@@ -435,17 +514,20 @@ src/                  hexagonal layers, see docs/architecture/layering.md
                       container.ts is the composition root that builds every adapter
   env.ts, uuid.ts     environment validation, shared UUID pattern
   openapi.ts, bruno.ts, collection.ts, legalPages.ts   generators
+docker-compose.yml    DynamoDB Local for development and tests
 template.yaml         SAM template (the app's AWS resources: table, user pool, HTTP API, functions, logs)
 samconfig.toml        SAM CLI settings per environment (stack, profile, bucket, deploy role)
+secrets/              SOPS-encrypted secrets per environment (README.md says how)
 bootstrap.yaml        per-project deploy identity (OIDC, roles, artifacts bucket)
 infra/aws/            per-project cost guardrails stack
-scripts/              aws-bootstrap.sh, aws-guardrails.sh, token, generate-openapi, generate-collection, build-legal;
+scripts/              aws-bootstrap.sh, aws-guardrails.sh, aws-secrets.sh (SOPS secrets to SSM), token, local-server, dynamo-local-init (lib/: template reading, routing, DynamoDB Local helpers), generate-openapi, generate-collection, build-legal;
                       claim-task.sh, autopilot.sh, resource-lock.sh (working agreement)
 docs/                 adr/, architecture/layering.md, features/ (PRDs), release/checklist.md, superpowers/ (older specs and plans)
 GLOSSARY.md           shared domain terms
 config/               remote-config.json
 env/                  per-environment variable templates
 graveyard/            retired Vercel, Supabase and Terraform-skeleton files (inert, see their READMEs)
+.github/workflows/    CI, deploy and release-please workflows
 test/                 vitest suites, mirroring src/ (domain/, application/, adapters/); helpers/ has the fakes
 openapi.yaml          generated API description
 bruno/                generated Bruno workspace with the API collection and environments (npm run collection)
@@ -477,4 +559,4 @@ Nobody commits or pushes directly on `develop`, `staging`, `main` or an `epic/*`
 - **Dependencies** are pinned to exact versions (`.npmrc` has `save-exact=true`) with `package-lock.json` committed; install with `npm ci`. Node is pinned in `.nvmrc`, npm in `packageManager`, and GitHub Actions by commit SHA.
 - **Dependabot** (`.github/dependabot.yml`) opens update PRs into `develop` every week, for npm and GitHub Actions: minor and patch updates grouped in one PR, each major update in its own. They go through the same merge gate as any chore. Security updates open against `main` (Dependabot ignores `target-branch` for them) and are retargeted to `develop`.
 
-CI (`.github/workflows/ci.yml`) runs lint, format check, type-check, tests, and the OpenAPI, collection and legal-page checks on every pull request and on pushes to `develop`, `staging` and `main`. Nothing deploys today (Vercel is retired); deploys from GitHub Actions come in Phase 6 of the serverless migration.
+See [CI and deploys](#ci-and-deploys) for what runs on a pull request and what a merge deploys.

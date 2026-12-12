@@ -509,9 +509,12 @@ suite('/v1/me/devices', () => {
 })
 
 suite('unknown routes', () => {
-  it('answer 404 with the error shape', async () => {
-    await expectError(await call('/v1/nope', { token: null }), 404, 'not_found')
-    // Outside /v1 a hosted platform (Vercel) answers with its own 404 page before the app is reached.
-    if (!remote()) await expectError(await call('/nope'), 404, 'not_found')
+  // No function serves them, so API Gateway answers itself (and `npm run local` does the same), not the app.
+  it('answer 404 from API Gateway', async () => {
+    for (const path of ['/v1/nope', '/nope']) {
+      const res = await call(path, { token: null })
+      expect(res.status).toBe(404)
+      expect(await res.json()).toEqual({ message: 'Not Found' })
+    }
   })
 })

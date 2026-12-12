@@ -121,6 +121,21 @@ describe('DynamoUserRepository.remove', () => {
     expect(sleeps).toEqual([])
   })
 
+  it('removes the EMAIL# lookup item with the account, and leaves another user with the same email', async () => {
+    const userId = await seedUser('sub-1', 0)
+    const other = await identities.resolveUserId({ issuer: ISSUER, subject: 'sub-other', email: 'sub-1@example.com' })
+    expect(db.all().filter((i) => i.pk === 'EMAIL#sub-1@example.com')).toHaveLength(2)
+
+    await users.remove(userId)
+
+    expect(
+      db
+        .all()
+        .filter((i) => i.pk.startsWith('EMAIL#'))
+        .map((i) => i.sk),
+    ).toEqual([tableKeys.userPk(other)])
+  })
+
   it('returns null for an unknown user', async () => {
     expect(await users.remove('nobody')).toBeNull()
   })

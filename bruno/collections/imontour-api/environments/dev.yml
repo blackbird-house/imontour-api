@@ -1,7 +1,7 @@
 name: dev
 variables:
   - name: baseUrl
-    value: "https://imontour-api.vercel.app"
+    value: "https://t7tass5tdd.execute-api.eu-north-1.amazonaws.com"
   - secret: true
     name: token
     description: "Access token of a test user (local: npm run -s token). Sent as the bearer token."

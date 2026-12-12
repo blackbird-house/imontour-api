@@ -531,7 +531,7 @@
         "testStrategy": "npx vitest run; npm run openapi:check shows no diff apart from the issuer. Architecture test passes; use-case unit tests need no AWS; list pagination returns every trip exactly once, newest first. A multi-page user is exported whole; account deletion with throttled batch writes still deletes everything or fails loudly.",
         "priority": "high",
         "dependencies": [3],
-        "status": "in-progress",
+        "status": "done",
         "subtasks": [
           {
             "id": 1,
@@ -601,7 +601,7 @@
             "title": "Trips newest-first across pages (lsi1)",
             "description": "3.12 second bug: list trips newest first with a Query on lsi1 (ADR 0002), so updating an old trip puts it first on page 1. Needs serverless/8.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (3.12). Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) merged first. Every trip write (create, replace, rename) sets lsi1sk = TRIP#<updatedAt ISO>#<tripId> in the same write. ListTrips queries IndexName lsi1, pk = USER#<id>, begins_with(lsi1sk, 'TRIP#'), ScanIndexForward false; the index holds keys only, so fetch the page's trip summaries with one BatchGetItem (pages capped at 100 keys; retry UnprocessedKeys; skip trips deleted in between) and keep the page order. lsi1sk timestamps are fixed-width UTC ISO with milliseconds. The opaque cursor (adapters/dynamo/cursor.ts) encodes the index's LastEvaluatedKey. Nothing is deployed, so no backfill; if data exists by then, add a one-off backfill script and stop for the owner.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "testStrategy": "Updating an old trip puts it first on page 1; paging returns every trip exactly once, newest first, while trips are updated between pages; summaries match the page order; adapter test on DynamoDB Local."
           },
@@ -610,7 +610,7 @@
             "title": "Admin export finds users by email without a scan (EMAIL# lookup item)",
             "description": "3.13 second half: an EMAIL#<normalised email> lookup item per user, kept in step with the profile, so the export finds users by email with a Query instead of a Scan (ADR 0002: no GSI).",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (3.13). Item pk = EMAIL#<normalised email> (trimmed, lower case), sk = USER#<userId>; one per user with an email; several users may share an email, so the export Queries the EMAIL# partition and follows every page. Written in the same transaction as every PROFILE write that sets or changes the email (sign-in provisioning, any email update), deleting the old one; removed by account deletion with the rest. Add the builder to tableKeys and the layout comment. DynamoUserExportReader replaces its Scan with that Query. Nothing is deployed, so no backfill; if data exists by then, add a one-off backfill script and stop for the owner. Independent of serverless/8 (no index).",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "testStrategy": "Two users with the same email are both found with one Query; changing a user's email moves the lookup item; deleting the account removes it; the export no longer issues a Scan (asserted on the fake client)."
           }
@@ -624,18 +624,18 @@
         "testStrategy": "Adapter tests run against DynamoDB Local; npm run local serves the API.",
         "priority": "medium",
         "dependencies": [4],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
         "id": 6,
         "title": "Deploy dev and verify",
         "description": "Secrets via SOPS + age pushed to SSM by script, deploy dev, run the contract suite against it, check costs by CLI.",
-        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 5 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Nothing set up in the console. Added 2026-12-11: depends on serverless/8, which adds the lsi1 index to template.yaml; the dev table must be created with it (ADR 0002).",
+        "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 5 (steps are there; this card only points at it). Read CLAUDE.md first ($10/month cap, everything in code, help level HIGH). Branch from develop (feature/serverless-sam). Do not commit, push or open a PR unless the user says so. Nothing set up in the console. Added 2026-12-11: depends on serverless/8, which adds the lsi1 index to template.yaml; the dev table must be created with it (ADR 0002). Status 2026-12-12: dev deployed (5.2) and its cost settings checked (5.4); 5.3 checked without a token (health, config ETag, 401 from API Gateway with no Lambda invocation, 404s). Deferred: waits on the owner. 5.1 needs the owner's age keys, .sops.yaml and the secret values; 5.3 needs a real Cognito token, so Apple or Google sign-in set up first (native-social-sign-in/8). Resume with those: run scripts/aws-secrets.sh dev, then test/api/contract.test.ts against the dev URL.",
         "testStrategy": "test/api/contract.test.ts passes against the dev URL with a Cognito test user; 401 comes from API Gateway.",
         "priority": "high",
         "dependencies": [5, 8],
-        "status": "pending",
+        "status": "deferred",
         "subtasks": []
       },
       {
@@ -646,7 +646,7 @@
         "testStrategy": "CI green on a pull request; README describes the new setup.",
         "priority": "medium",
         "dependencies": [6],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
@@ -657,7 +657,7 @@
         "testStrategy": "test/template.test.ts: the Table has exactly one LSI, lsi1, KEYS_ONLY, and no GSI. test/scripts/tableDefinition.test.ts: the local definition carries the LSI. A DynamoDB Local test (under scripts/resource-lock.sh) queries lsi1 newest first. fakeDynamo has a test for the index order. npm run build, lint and format:check.",
         "priority": "high",
         "dependencies": [3],
-        "status": "pending"
+        "status": "done"
       }
     ],
     "metadata": {

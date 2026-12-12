@@ -134,6 +134,13 @@ Resources:
   # create the app's resources, so the GitHub role itself never does.
   CloudFormationExecutionRole:
     Type: AWS::IAM::Role
+    # cfn-lint's action list lacks apigateway:TagResource/UntagResource, which
+    # API Gateway does check (the dev deploy on 2026-12-12 was denied it).
+    Metadata:
+      cfn-lint:
+        config:
+          ignore_checks:
+            - W3037
     Properties:
       RoleName: !Sub '${ResourcePrefix}-cfn-execution'
       AssumeRolePolicyDocument:
@@ -179,6 +186,10 @@ Resources:
                   - apigateway:PUT
                   - apigateway:PATCH
                   - apigateway:DELETE
+                  # Stack tags reach the API and its stages; API Gateway checks
+                  # these actions as well as the HTTP verbs when tagging.
+                  - apigateway:TagResource
+                  - apigateway:UntagResource
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
                   - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
@@ -361,6 +372,12 @@ Resources:
                 Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub '${ArtifactsBucket.Arn}/*'
+              # `sam deploy --role-arn` expands the SAM transform as this role; without
+              # this, CreateChangeSet fails on aws:transform/Serverless-2016-10-31.
+              - Sid: SamTransform
+                Effect: Allow
+                Action: cloudformation:CreateChangeSet
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31'
 
   GitHubDeployRole:
     Type: AWS::IAM::Role

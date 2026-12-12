@@ -65,3 +65,45 @@ describe('template.yaml: native sign-in', () => {
     expect(res.Table!.Properties.TimeToLiveSpecification).toEqual({ AttributeName: 'expiresAt', Enabled: true })
   })
 })
+
+describe('template.yaml: table indexes (ADR 0002)', () => {
+  it('has exactly one local secondary index, lsi1 on (pk, lsi1sk), keys only, and no global one', () => {
+    const props = res.Table!.Properties
+    expect(props.GlobalSecondaryIndexes).toBeUndefined()
+    expect(props.LocalSecondaryIndexes).toEqual([
+      {
+        IndexName: 'lsi1',
+        KeySchema: [
+          { AttributeName: 'pk', KeyType: 'HASH' },
+          { AttributeName: 'lsi1sk', KeyType: 'RANGE' },
+        ],
+        Projection: { ProjectionType: 'KEYS_ONLY' },
+      },
+    ])
+    expect(props.AttributeDefinitions).toContainEqual({ AttributeName: 'lsi1sk', AttributeType: 'S' })
+  })
+})
+
+describe('template.yaml: data that outlives the stack', () => {
+  // Retain keeps the table and user pool when the stack is deleted or they are replaced. RetainExceptOnCreate also
+  // lets a failed first deploy roll back cleanly: with plain Retain the rollback keeps them, and the next deploy
+  // fails because the table name imontour-<stage> is taken.
+  it.each(['Table', 'UserPool'])('%s is retained, except when the deploy that creates it rolls back', (name) => {
+    const resource = res[name] as unknown as { DeletionPolicy: string; UpdateReplacePolicy: string }
+    expect(resource.DeletionPolicy).toBe('RetainExceptOnCreate')
+    expect(resource.UpdateReplacePolicy).toBe('Retain')
+  })
+})
+
+describe('template.yaml: function roles the deploy role may create', () => {
+  // SAM attaches AWSXrayWriteOnlyAccess to every function role when Tracing is set (even PassThrough, which is
+  // Lambda's default), and bootstrap.yaml only lets CloudFormation attach AWSLambdaBasicExecutionRole and
+  // AWSXRayDaemonWriteAccess: the first dev deploy failed on exactly that.
+  it('sets no Tracing on any function', () => {
+    const globals = (template as unknown as { Globals: { Function: Record<string, unknown> } }).Globals.Function
+    expect(globals.Tracing).toBeUndefined()
+    for (const [name, r] of Object.entries(res)) {
+      if (r.Type === 'AWS::Serverless::Function') expect(r.Properties.Tracing, name).toBeUndefined()
+    }
+  })
+})

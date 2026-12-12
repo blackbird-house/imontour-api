@@ -31,8 +31,8 @@ Mappings:
   # DynamoDB: the Always Free tier is 25 RCU + 25 WCU of PROVISIONED capacity
   # (on-demand is not free). Until we know whether that is per project or shared
   # by the three projects, the three tables add up to 25/25: dev 5/5,
-  # staging 5/5, prod 15/15. The table has no secondary index, so it gets all
-  # of it. scripts/aws-guardrails.sh alarms on the same share, so keep the two
+  # staging 5/5, prod 15/15. The table's one secondary index, lsi1, is a local
+  # index: it spends the table's own capacity and has none of its own (ADR 0002). scripts/aws-guardrails.sh alarms on the same share, so keep the two
   # in step.
   # API Gateway: stage throttling (requests per second, burst) so a runaway
   # client can't eat the $10/month cap.
@@ -81,7 +81,8 @@ Globals:
     Architectures: [arm64]
     MemorySize: 256
     Timeout: 10
-    Tracing: PassThrough
+    # No Tracing setting: Lambda's default is PassThrough, and setting it makes SAM
+    # attach AWSXrayWriteOnlyAccess, which bootstrap.yaml does not allow.
     CodeUri: .
     LoggingConfig:
       LogFormat: JSON
@@ -102,11 +103,14 @@ Globals:
 Resources:
   # ── Data ──────────────────────────────────────────────────────────────────
   # Single table. Retained if the stack is deleted or the table replaced, so a
-  # bad deploy can't lose data. No point-in-time recovery or backups (not free).
+  # bad deploy can't lose data (RetainExceptOnCreate: a failed first deploy
+  # still rolls back cleanly, instead of leaving a table whose name blocks the
+  # next attempt). In prod, deletion protection makes that rollback stop with
+  # ROLLBACK_FAILED instead: turn protection off and continue the rollback. No point-in-time recovery or backups (not free).
   # Encryption at rest uses the AWS-owned key (free, the default).
   Table:
     Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub 'imontour-${Stage}'
@@ -117,11 +121,22 @@ Resources:
       AttributeDefinitions:
         - { AttributeName: pk, AttributeType: S }
         - { AttributeName: sk, AttributeType: S }
+        - { AttributeName: lsi1sk, AttributeType: S }
       KeySchema:
         - { AttributeName: pk, KeyType: HASH }
         - { AttributeName: sk, KeyType: RANGE }
-      # No secondary index: sign-ins resolve users with a consistent GetItem on
-      # the identity's owner item (pk=IDENTITY#<issuer>#<subject>, sk=OWNER).
+      # One local secondary index, lsi1 (ADR 0002): ordered lists inside a partition, e.g.
+      # a user's trips newest first (lsi1sk=TRIP#<updatedAt>#<id>). KEYS_ONLY, so only a
+      # change of lsi1sk writes to it. An LSI can only be created with the table, which is
+      # why it is here before the first deploy. No global secondary index: sign-ins resolve
+      # users with a consistent GetItem on the identity's owner item
+      # (pk=IDENTITY#<issuer>#<subject>, sk=OWNER).
+      LocalSecondaryIndexes:
+        - IndexName: lsi1
+          KeySchema:
+            - { AttributeName: pk, KeyType: HASH }
+            - { AttributeName: lsi1sk, KeyType: RANGE }
+          Projection: { ProjectionType: KEYS_ONLY }
       # TTL (free) removes items once expiresAt has passed: used sign-in token
       # records (pk=USEDTOKEN#…) and the push reminder ledger (rows, due
       # pointers and reschedule marks; docs/push/decisions.md, decision 2).
@@ -141,7 +156,7 @@ Resources:
   # deleting it would lock every user out.
   UserPool:
     Type: AWS::Cognito::UserPool
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       UserPoolName: !Sub 'imontour-${Stage}'
