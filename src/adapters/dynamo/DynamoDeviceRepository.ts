@@ -6,18 +6,26 @@
  *   pk=INSTALL#<installId> sk=OWNER               which user holds this install, so a re-register by
  *                                                 another account can find and move the record
  *
+ * Both carry `expiresAt` (epoch seconds), 90 days after the last upsert: the table's TTL removes a device not seen
+ * for that long, typically within a few days, and every read here treats an item past it as gone.
+ *
  * Writes that touch both go through one transaction, with the owner item as an optimistic lock. Each write also puts
  * the reschedule mark of every user it affects (pk=RESCHEDULE, see DynamoReminderLedger) in that transaction, so the
  * push tick recomputes their reminders.
  */
 
 import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
-import { MAX_DEVICES_PER_USER, type Device, type DeviceInput } from '../../domain/devices/Device.js'
+import {
+  DEVICE_RETENTION_MS,
+  MAX_DEVICES_PER_USER,
+  type Device,
+  type DeviceInput,
+} from '../../domain/devices/Device.js'
 import type { DeviceRepository } from '../../application/devices/DeviceRepository.js'
 import type { PushTarget } from '../../domain/devices/Push.js'
 import type { Clock } from '../../application/ports/Clock.js'
 import { systemClock } from '../system/systemClock.js'
-import { tableKeys, type DynamoDb } from './client.js'
+import { isExpired, tableKeys, type DynamoDb } from './client.js'
 import { rescheduleMarkItem } from './DynamoReminderLedger.js'
 
 type DeviceItem = DeviceInput & {
@@ -27,9 +35,11 @@ type DeviceItem = DeviceInput & {
   installId: string
   createdAt: string
   updatedAt: string
+  /** TTL, epoch seconds. Missing on items written before retention: those never expire until upserted again. */
+  expiresAt?: number
 }
 
-type OwnerItem = { pk: string; sk: string; userId: string }
+type OwnerItem = { pk: string; sk: string; userId: string; expiresAt?: number }
 
 /** Retries when another request changed the same install between our read and our write. */
 const MAX_ATTEMPTS = 3
@@ -71,6 +81,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
   }
 
   async remove(userId: string, installId: string, ifToken?: string): Promise<void> {
+    // An expired device that TTL has not deleted yet is still stored, so it is deleted here like any other.
     const device = this.deviceKey(userId, installId)
     try {
       await this.db.send(
@@ -111,7 +122,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
     const { Item } = await this.db.send(
       new GetCommand({ TableName: this.tableName, Key: this.deviceKey(userId, installId), ConsistentRead: true }),
     )
-    if (!Item) return null
+    if (!Item || isExpired(Item, this.clock.now())) return null
     const item = Item as DeviceItem
     return {
       device: toDevice(item),
@@ -120,15 +131,19 @@ export class DynamoDeviceRepository implements DeviceRepository {
   }
 
   private async tryUpsert(userId: string, installId: string, input: DeviceInput): Promise<Device> {
-    const now = this.clock.now().toISOString()
+    const nowDate = this.clock.now()
+    const now = nowDate.toISOString()
+    const expiresAt = Math.floor((nowDate.getTime() + DEVICE_RETENTION_MS) / 1000)
     const ownerKey = this.ownerKey(installId)
     const { Item: owner } = await this.db.send(
       new GetCommand({ TableName: this.tableName, Key: ownerKey, ConsistentRead: true }),
     )
     const previousOwner = (owner as OwnerItem | undefined)?.userId
 
-    // Keep createdAt across updates and across a move to another account, like a single row would.
-    const previous = previousOwner
+    // Keep createdAt across updates and across a move to another account, like a single row would; an expired
+    // record is gone, so an install back after it starts afresh. (The owner item, expired or not, still guards
+    // the write below: until TTL deletes it, it exists.)
+    const previousItem = previousOwner
       ? ((
           await this.db.send(
             new GetCommand({
@@ -139,6 +154,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
           )
         ).Item as DeviceItem | undefined)
       : undefined
+    const previous = previousItem && !isExpired(previousItem, nowDate) ? previousItem : undefined
 
     const item: DeviceItem = {
       ...this.deviceKey(userId, installId),
@@ -148,13 +164,14 @@ export class DynamoDeviceRepository implements DeviceRepository {
       lastActiveAt: new Date(input.lastActiveAt).toISOString(),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
+      expiresAt,
     }
 
     const transactItems: NonNullable<ConstructorParameters<typeof TransactWriteCommand>[0]['TransactItems']> = [
       {
         Put: {
           TableName: this.tableName,
-          Item: { ...ownerKey, userId } satisfies OwnerItem,
+          Item: { ...ownerKey, userId, expiresAt } satisfies OwnerItem,
           ConditionExpression: previousOwner ? 'userId = :previous' : 'attribute_not_exists(pk)',
           ...(previousOwner ? { ExpressionAttributeValues: { ':previous': previousOwner } } : {}),
         },
@@ -176,9 +193,10 @@ export class DynamoDeviceRepository implements DeviceRepository {
     return toDevice(item)
   }
 
-  /** The user's other installs beyond the cap, least recently active first to go. */
+  /** The user's other live installs beyond the cap, least recently active first to go (expired ones don't count). */
   private async overflow(userId: string, keep: string): Promise<string[]> {
-    const others: Pick<DeviceItem, 'installId' | 'lastActiveAt' | 'updatedAt'>[] = []
+    const now = this.clock.now()
+    const others: Pick<DeviceItem, 'installId' | 'lastActiveAt' | 'updatedAt' | 'expiresAt'>[] = []
     let startKey: Record<string, unknown> | undefined
     do {
       const page = await this.db.send(
@@ -186,7 +204,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
           TableName: this.tableName,
           KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
           ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId), ':prefix': 'DEVICE#' },
-          ProjectionExpression: 'installId, lastActiveAt, updatedAt',
+          ProjectionExpression: 'installId, lastActiveAt, updatedAt, expiresAt',
           ConsistentRead: true,
           ExclusiveStartKey: startKey,
         }),
@@ -196,7 +214,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
     } while (startKey)
 
     return others
-      .filter((d) => d.installId !== keep)
+      .filter((d) => d.installId !== keep && !isExpired(d, now))
       .sort((a, b) =>
         a.lastActiveAt !== b.lastActiveAt
           ? b.lastActiveAt.localeCompare(a.lastActiveAt)

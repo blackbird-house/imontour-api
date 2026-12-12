@@ -271,7 +271,7 @@
         "testStrategy": "Repo tests with a fixed clock and the DynamoDB fake: an upsert sets expiresAt 90 days ahead on both items; an item 1 second past expiresAt is invisible to every read and to the cap; a later upsert pushes expiresAt forward. legal:check passes.",
         "priority": "medium",
         "dependencies": [6],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {

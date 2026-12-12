@@ -7,7 +7,7 @@ import { GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@
 import { marshall } from '@aws-sdk/util-dynamodb'
 import type { Identity, UpdateUserInput, User } from '../../domain/users/User.js'
 import type { UserRepository } from '../../application/users/UserRepository.js'
-import { tableKeys, type DynamoDb } from './client.js'
+import { isExpired, tableKeys, type DynamoDb } from './client.js'
 import { RESCHEDULE_PK } from './DynamoReminderLedger.js'
 
 type UserItem = {
@@ -95,7 +95,14 @@ export class DynamoUserRepository implements UserRepository {
 
   async remove(userId: string): Promise<Identity[] | null> {
     // 1. Query all items for this user.
-    const allItems: { pk: string; sk: string; issuer?: string; subject?: string; email?: string | null }[] = []
+    const allItems: {
+      pk: string
+      sk: string
+      issuer?: string
+      subject?: string
+      email?: string | null
+      expiresAt?: number
+    }[] = []
     let lastKey: Record<string, unknown> | undefined
     do {
       const result = await this.db.send(
@@ -103,7 +110,7 @@ export class DynamoUserRepository implements UserRepository {
           TableName: this.tableName,
           KeyConditionExpression: 'pk = :pk',
           ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
-          ProjectionExpression: 'pk, sk, issuer, subject, email',
+          ProjectionExpression: 'pk, sk, issuer, subject, email, expiresAt',
           ExclusiveStartKey: lastKey,
         }),
       )
@@ -122,8 +129,11 @@ export class DynamoUserRepository implements UserRepository {
     // The identity → user items must outlive everything else: while one exists, the next sign-in
     // resolves to this user; if it were deleted first and the deletion then failed, that sign-in
     // would create a NEW user and this user's data would be orphaned for good.
+    // An expired device's owner item is skipped: TTL may already have deleted it and another account
+    // registered the install since, so the item may name someone else now. If it is still ours, it has
+    // expired too, and TTL removes it.
     const installOwners = allItems
-      .filter((i) => i.sk.startsWith('DEVICE#'))
+      .filter((i) => i.sk.startsWith('DEVICE#') && !isExpired(i, new Date(this.now())))
       .map((i) => ({ pk: tableKeys.installPk(i.sk.slice('DEVICE#'.length)), sk: tableKeys.ownerSk() }))
     const identityOwners = identities.map(({ issuer, subject }) => ({
       pk: tableKeys.identityOwnerPk(issuer, subject),

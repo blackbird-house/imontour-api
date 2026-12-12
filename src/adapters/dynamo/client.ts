@@ -67,3 +67,7 @@ export const tableKeys = {
 export function normalizeEmail(email: string | null | undefined): string {
   return (email ?? '').trim().toLowerCase()
 }
+
+/** Past its TTL: DynamoDB may not have deleted it yet, but it no longer exists for us. */
+export const isExpired = (item: { expiresAt?: unknown }, now: Date): boolean =>
+  typeof item.expiresAt === 'number' && item.expiresAt * 1000 <= now.getTime()
