@@ -2,7 +2,7 @@
 
 What is left after the first deployed version, written down on 2026-10-23 so we can go through it together. Nothing here blocks local work. "Why it matters" is the reason to do it; "When" says what it waits for.
 
-Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (DynamoDB, Cognito, Lambda) per the [serverless migration plan](superpowers/plans/2026-12-11-serverless-sam-migration.md). Vercel deploys are stopped and Supabase is no longer used by the code; CI and deploy workflows exist (README, "CI and deploys"). Rows below that were written for Vercel or Supabase are superseded by the AWS stack. See [README](../README.md) for how it runs.
+Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (DynamoDB, Cognito, Lambda) per the [serverless migration plan](superpowers/plans/2026-12-11-serverless-sam-migration.md). Vercel deploys are stopped and Supabase is no longer used by the code; dev is deployed (2026-12-12) and CI and deploy workflows exist (README, "CI and deploys"). Rows below that were written for Vercel or Supabase are superseded by the AWS stack. See [README](../README.md) for how it runs.
 
 ## 1. Before real users (decide early, costly to change later)
 
