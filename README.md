@@ -460,7 +460,7 @@ It is stored as OpenCollection YAML, which needs Bruno 3.0 or newer. In Bruno: o
 | Environment | `baseUrl`                           | Notes                                                              |
 | ----------- | ----------------------------------- | ------------------------------------------------------------------ |
 | `local`     | `http://localhost:3000`             | token: `npm run -s token`                                          |
-| `dev`       | `https://imontour-api.vercel.app`   | the only deployed environment for now (single Vercel environment)  |
+| `dev`       | `https://t7tass5tdd.execute-api.eu-north-1.amazonaws.com` | the `imontour-api-dev` stack's API Gateway URL (its `ApiUrl` output) |
 | `staging`   | `https://imontour-staging.invalid`  | placeholder: set the real URL in `src/bruno.ts` once it exists     |
 | `prod`      | `https://imontour-prod.invalid`     | placeholder, same                                                  |
 

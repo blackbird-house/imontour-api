@@ -128,7 +128,8 @@ export const EXAMPLES: Record<string, Example> = {
   },
 }
 
-export const DEPLOYED_BASE_URL = 'https://imontour-api.vercel.app'
+/** The dev stack's API Gateway URL (`ApiUrl` output of `imontour-api-dev`); replace with `api.<domain>` once the custom domain exists (backlog 1). */
+export const DEPLOYED_BASE_URL = 'https://t7tass5tdd.execute-api.eu-north-1.amazonaws.com'
 
 export function toRequestPath(openApiPath: string): string[] {
   return openApiPath
