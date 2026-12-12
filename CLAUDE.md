@@ -40,6 +40,14 @@ Everything there applies here. This file only adds what is specific to this repo
   - **Complete:** every task of the tag is merged into the epic. A deferred task may stay out only if it waits on something only the user or an outside party (a vendor, another repo or team, such as the app team) can supply and the epic works without it; the PR lists each one with what it waits on.
   - **Working:** with the latest `develop` merged in, `npm run build`, the static checks and `npm test` pass on the head SHA, and the evidence shows the feature working. Never ask to merge a broken epic: if it breaks after the PR is open, fix it on a `fix/` branch from the epic, or mark the PR draft and say why until it is green again. Whenever the epic head moves (a `develop` merge, a fix), re-run and update the test run, SHA and evidence in the PR body.
 
+### Pull request descriptions
+
+Every PR for a tagged task, and every epic PR, has a `## Progress` section right after the summary (the user's rule, 2026-12-12), so the owner can follow the epic while approving:
+
+- `npm run -s pr:progress -- <tag> --current <id>[,<id>]` prints it from `.taskmaster/tasks/tasks.json`: every task of the tag with its subtasks, done ones checked, the PR's own task(s) checked and marked "← this PR", and in-progress or deferred ones noted. An epic PR leaves out `--current`; every task is checked except the deferred ones the epic rule lets stay out.
+- Refresh it before merging (`gh pr edit <n> --body-file ...`), since other tasks may have merged meanwhile; set a task `done` in Task Master when its PR merges, so the list stays true.
+- Untagged chores and Dependabot PRs write "Untagged chore." instead.
+
 ## Project overview
 
 The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and follow are specified). It is TypeScript on Node 22 on AWS Lambda behind API Gateway HTTP API, DynamoDB and Cognito, deployed with SAM (moved from Hono on Vercel and Postgres). The plan is [`docs/superpowers/plans/2026-12-11-serverless-sam-migration.md`](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md). Designs live in `docs/superpowers/specs/` and plans in `docs/superpowers/plans/`. New features get a PRD in `docs/features/` first.
@@ -67,6 +75,7 @@ npm run build            # type-check src, tests and scripts
 npm run lint && npm run format:check
 npm test                 # full unit/integration suite (once per epic)
 npm run openapi:check && npm run collection:check && npm run legal:check
+npm run -s pr:progress -- <tag> --current <id>   # the Progress checklist for a PR body
 scripts/claim-task.sh list        # who holds which task (claim, release, check; --self-test)
 scripts/autopilot.sh status       # paused or running, and the ledger (pause, resume, check, record, done; --self-test)
 scripts/resource-lock.sh status   # the shared-resource lock (run -- <command>; --self-test)
