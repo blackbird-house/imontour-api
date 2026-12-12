@@ -457,19 +457,19 @@ Notes for client generation:
 
 It is stored as OpenCollection YAML, which needs Bruno 3.0 or newer. In Bruno: open the workspace dropdown (top left), choose **Open workspace**, select the `bruno/` folder, then pick an environment in the collection.
 
-| Environment | `baseUrl`                           | Notes                                                              |
-| ----------- | ----------------------------------- | ------------------------------------------------------------------ |
-| `local`     | `http://localhost:3000`             | token: `npm run -s token`                                          |
-| `dev`       | `https://imontour-api.vercel.app`   | the only deployed environment for now (single Vercel environment)  |
-| `staging`   | `https://imontour-staging.invalid`  | placeholder: set the real URL in `src/bruno.ts` once it exists     |
-| `prod`      | `https://imontour-prod.invalid`     | placeholder, same                                                  |
+| Environment | `baseUrl`                                                 | Notes                                                                |
+| ----------- | --------------------------------------------------------- | -------------------------------------------------------------------- |
+| `local`     | `http://localhost:3000`                                   | token: `npm run -s token`                                            |
+| `dev`       | `https://t7tass5tdd.execute-api.eu-north-1.amazonaws.com` | the `imontour-api-dev` stack's API Gateway URL (its `ApiUrl` output) |
+| `staging`   | `https://imontour-staging.invalid`                        | placeholder: set the real URL in `src/bruno.ts` once it exists       |
+| `prod`      | `https://imontour-prod.invalid`                           | placeholder, same                                                    |
 
 Variables: `baseUrl` (per environment), the secrets `token`, `adminApiKey` (the **Admin** folder's operator export) and `appleAuthCode` (optional, for **Delete the account**), and `tripId` / `etag`, which the trip requests set themselves (run **Create a trip** first). Secret values are entered in Bruno per environment and are never written to the repo.
 
 Getting a `token`:
 
 - **Local server:** `npm run -s token` prints one.
-- **Deployed API:** sign in a Cognito test user once the user pool exists (Phase 2 of the serverless migration). The `dev` URL in the table above points at the retired Vercel deployment; the Bruno environments get the API Gateway URLs once dev is deployed ([backlog](docs/backlog.md)).
+- **Deployed API:** users are created only by native Apple or Google sign-in (there is no password flow), so sign in from a simulator build against dev and copy its Cognito ID token. That waits on the owner's Apple and Google setup (`native-social-sign-in/8`). `dev` uses the stack's API Gateway URL until the custom domain exists ([backlog](docs/backlog.md) 1).
 
 **Replace a trip** needs the current ETag in `If-Match` (send it back exactly as received, weak or strong); the trip requests fill `etag` for you. Renaming does not use `If-Match`.
 
