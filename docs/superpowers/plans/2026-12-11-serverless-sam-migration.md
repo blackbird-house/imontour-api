@@ -182,7 +182,7 @@ src/
 
 - [x] **6.1** (workflows written 2026-12-12; the first CI deploy runs when the epic reaches `develop`) GitHub Actions: lint, `tsc`, vitest, `openapi:check`, `collection:check`, `sam validate --lint`, `sam build`. Deploy `develop` → dev, `staging` → staging, tag on `main` → prod, each through that project's GitHub OIDC deploy role from `bootstrap.yaml` (no long-lived keys).
 - [x] **6.2** (done 2026-12-12) README: new architecture, setup (Phase 0), local loop, deploy, costs/free-tier table. Update `docs/backlog.md` (custom domain, Apple IdP, prod region split).
-- [ ] **6.3** Update `.taskmaster` tasks from this plan.
+- [x] **6.3** (done 2026-12-12) Update `.taskmaster` tasks from this plan: `serverless/7` done; `serverless/6` deferred until the owner supplies the age keys and secrets (5.1) and a Cognito sign-in for the token test (5.3).
 
 ## Risks and open questions
 
