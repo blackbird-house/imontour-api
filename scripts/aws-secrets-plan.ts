@@ -19,8 +19,17 @@ if (!stage || !outDir) {
 const chunks: Buffer[] = []
 for await (const chunk of process.stdin) chunks.push(chunk as Buffer)
 
+let decrypted: unknown
 try {
-  const puts = planSecrets(stage, JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+  decrypted = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+} catch {
+  // A parse error can quote the input, which would be a secret: say only what went wrong.
+  console.error('the decrypted secrets are not valid JSON')
+  process.exit(1)
+}
+
+try {
+  const puts = planSecrets(stage, decrypted)
   puts.forEach((put, i) => {
     writeFileSync(join(outDir, `${String(i).padStart(2, '0')}.json`), JSON.stringify(put), { mode: 0o600 })
     console.log(put.Name)

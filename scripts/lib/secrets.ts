@@ -37,7 +37,8 @@ export function planSecrets(stage: string, decrypted: unknown): SsmPut[] {
   const problems: string[] = []
   for (const [name, value] of entries) {
     if (!SECRET_NAMES.includes(name)) problems.push(`${name}: no function reads this name`)
-    else if (typeof value !== 'string' || value.trim() === '') problems.push(`${name}: must be a non-empty string`)
+    else if (typeof value !== 'string' || value.trim() === '')
+      problems.push(`${name}: must be a non-empty string (quote numbers in YAML)`)
   }
   const names = entries.map(([name]) => name)
   for (const prefix of ALL_OR_NONE) {

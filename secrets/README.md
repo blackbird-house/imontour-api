@@ -14,7 +14,7 @@ age-keygen   # prints a public key (age1â€¦) and a private key (AGE-SECRET-KEY-â
 
 ## The file
 
-A flat mapping from a parameter name (under `/imontour/<env>/`) to its value. Only these names are allowed, and each group is all or nothing; leave a group out to keep its feature off.
+A flat mapping from a parameter name (under `/imontour/<env>/`) to its value, always a string: quote a value YAML would read as a number, like `apple/team-id: '1234567890'`. Only these names are allowed, and each group is all or nothing; leave a group out to keep its feature off.
 
 ```yaml
 apple/team-id: ABCDE12345          # Sign in with Apple token revoke on DELETE /v1/me
