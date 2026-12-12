@@ -97,6 +97,15 @@ const toRow = (i: RowItem): LedgerRow => ({
 
 const isCancelled = (err: unknown) => (err as { name?: string }).name === 'TransactionCanceledException'
 const isConditionFailed = (err: unknown) => (err as { name?: string }).name === 'ConditionalCheckFailedException'
+/**
+ * A transaction cancelled only because a condition did not hold. A cancel for a throttle, a conflict or capacity
+ * is not that: it is thrown, so the work is retried (the reschedule mark stays) rather than silently lost.
+ */
+const onlyConditionsFailed = (err: unknown) => {
+  if (!isCancelled(err)) return false
+  const codes = ((err as { CancellationReasons?: { Code?: string }[] }).CancellationReasons ?? []).map((r) => r.Code)
+  return codes.includes('ConditionalCheckFailed') && codes.every((c) => c === 'None' || c === 'ConditionalCheckFailed')
+}
 
 export type ConsumedUnits = { read: number; write: number }
 
@@ -243,7 +252,7 @@ export class DynamoReminderLedger implements ReminderLedger {
         }),
       )
     } catch (err) {
-      if (!isCancelled(err)) throw err
+      if (!onlyConditionsFailed(err)) throw err
     }
   }
 
@@ -274,7 +283,7 @@ export class DynamoReminderLedger implements ReminderLedger {
       )
       return true
     } catch (err) {
-      if (isCancelled(err)) return false
+      if (onlyConditionsFailed(err)) return false
       throw err
     }
   }
@@ -299,7 +308,7 @@ export class DynamoReminderLedger implements ReminderLedger {
       )
       return true
     } catch (err) {
-      if (isCancelled(err)) return false
+      if (onlyConditionsFailed(err)) return false
       throw err
     }
   }
@@ -360,13 +369,15 @@ export class DynamoReminderLedger implements ReminderLedger {
           Key: key,
           UpdateExpression: 'SET #state = :sending, leaseUntil = :lease',
           ConditionExpression:
-            'attribute_exists(pk) AND (#state = :pending OR (#state = :sending AND leaseUntil < :now))',
+            // dueAt: a pointer read just after a move (the due query is eventually consistent) never sends early.
+            'attribute_exists(pk) AND dueAt = :due AND (#state = :pending OR (#state = :sending AND leaseUntil < :now))',
           ExpressionAttributeNames: { '#state': 'state' },
           ExpressionAttributeValues: {
             ':sending': 'sending',
             ':pending': 'pending',
             ':lease': leaseUntil.toISOString(),
             ':now': now.toISOString(),
+            ':due': pointer.dueAt.toISOString(),
           },
           ReturnValues: 'ALL_NEW',
         }),
@@ -378,7 +389,8 @@ export class DynamoReminderLedger implements ReminderLedger {
     const { Item } = await this.send<{ Item?: RowItem }>(
       new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true }),
     )
-    if (!Item) return { kind: 'missing' }
+    // No row, or a row now due at another time (its own pointer is elsewhere): this pointer is stale.
+    if (!Item || Item.dueAt !== pointer.dueAt.toISOString()) return { kind: 'missing' }
     return Item.state === 'sent' || Item.state === 'skipped' ? { kind: 'finished' } : { kind: 'taken' }
   }
 
@@ -392,10 +404,11 @@ export class DynamoReminderLedger implements ReminderLedger {
                 TableName: this.tableName,
                 Key: this.rowKey(pointer),
                 UpdateExpression: 'SET #state = :state REMOVE leaseUntil',
-                // Never recreate a row the account deletion removed while we were sending.
-                ConditionExpression: 'attribute_exists(pk)',
+                // Only our claim: never recreate a row the account deletion removed while we were sending, and
+                // never overwrite one another tick took over after our lease ran out.
+                ConditionExpression: '#state = :sending',
                 ExpressionAttributeNames: { '#state': 'state' },
-                ExpressionAttributeValues: { ':state': state },
+                ExpressionAttributeValues: { ':state': state, ':sending': 'sending' },
               },
             },
             { Delete: { TableName: this.tableName, Key: this.pointerKey(pointer) } },
@@ -403,8 +416,12 @@ export class DynamoReminderLedger implements ReminderLedger {
         }),
       )
     } catch (err) {
-      if (!isCancelled(err)) throw err
-      await this.deletePointer(pointer)
+      if (!onlyConditionsFailed(err)) throw err
+      // Not our claim any more. Drop the pointer only if nothing is left to send through it.
+      const { Item } = await this.send<{ Item?: RowItem }>(
+        new GetCommand({ TableName: this.tableName, Key: this.rowKey(pointer), ConsistentRead: true }),
+      )
+      if (!Item || Item.state === 'sent' || Item.state === 'skipped') await this.deletePointer(pointer)
     }
   }
 
@@ -415,9 +432,9 @@ export class DynamoReminderLedger implements ReminderLedger {
           TableName: this.tableName,
           Key: this.rowKey(pointer),
           UpdateExpression: 'SET #state = :pending REMOVE leaseUntil',
-          ConditionExpression: 'attribute_exists(pk)',
+          ConditionExpression: '#state = :sending',
           ExpressionAttributeNames: { '#state': 'state' },
-          ExpressionAttributeValues: { ':pending': 'pending' },
+          ExpressionAttributeValues: { ':pending': 'pending', ':sending': 'sending' },
         }),
       )
     } catch (err) {

@@ -23,7 +23,11 @@ export function createTripUseCases(deps: {
   trips: TripRepository
   clock: Clock
   ids: IdGenerator
-  /** Marks the user's push reminders for recomputing on every trip write (docs/push/decisions.md, decision 2). */
+  /**
+   * Marks the user's push reminders for recomputing on every trip write, before it (so a crash after the write
+   * still reschedules) and after it (so a tick that read the old data meanwhile cannot clear the mark this write
+   * needs). docs/push/decisions.md, decision 2.
+   */
   reschedule: RescheduleMarker
 }): TripUseCases {
   const { trips, clock, ids, reschedule } = deps

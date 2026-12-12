@@ -212,13 +212,24 @@ describe('RenameTrip', () => {
 })
 
 describe('reminder rescheduling', () => {
-  it('marks the user before each write, so a crash after the write still reschedules', async () => {
+  it('marks the user before each write and again after it', async () => {
+    // Before: a crash after the write still reschedules. After: a tick that read the old data between the first
+    // mark and the write cannot clear the reschedule this write needs.
     const created = await uc.createTrip.execute({ userId: USER, input: doc() })
     await uc.replaceTrip.execute({ userId: USER, tripId: created.id, expectedRevision: 1, input: doc('B') })
     await uc.renameTrip.execute({ userId: USER, tripId: created.id, name: 'C' })
     await uc.deleteTrip.execute({ userId: USER, tripId: created.id })
-    expect(marks.map((m) => m.userIds)).toEqual([[USER], [USER], [USER], [USER]])
-    expect(marks.map((m) => m.callsBefore.at(-1))).toEqual([undefined, 'getLatest', 'replace', 'rename'])
+    expect(marks.every((m) => m.userIds.length === 1 && m.userIds[0] === USER)).toBe(true)
+    expect(marks.map((m) => m.callsBefore.at(-1))).toEqual([
+      undefined,
+      'create',
+      'getLatest',
+      'replace',
+      'replace',
+      'rename',
+      'rename',
+      'remove',
+    ])
   })
 
   it('marks no one for a request refused before the write', async () => {

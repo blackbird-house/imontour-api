@@ -74,9 +74,10 @@ export function reminderKey(r: Pick<PlannedReminder, 'installId' | 'tripId' | 'd
  * Every reminder the user's devices should still get for these trips: trip start at 09:00 local,
  * `tripStartLeadDays` before the first anchored destination's start day (none when 0), and leaving soon at
  * 18:00 local the evening before the start day of each anchored destination after the first. Only devices with
- * a token and `tripReminders` on; never a time at or before `now`.
+ * a token and `tripReminders` on; never a time at or before `after` (the tick passes now minus the send window,
+ * so a reminder that is due but still sendable stays planned).
  */
-export function planReminders(trips: ReminderTrip[], devices: ReminderDevice[], now: Date): PlannedReminder[] {
+export function planReminders(trips: ReminderTrip[], devices: ReminderDevice[], after: Date): PlannedReminder[] {
   const plan: PlannedReminder[] = []
   for (const device of devices) {
     if (!device.hasToken || !device.tripReminders) continue
@@ -95,7 +96,7 @@ export function planReminders(trips: ReminderTrip[], devices: ReminderDevice[], 
         args: string[],
       ) => {
         const dueAt = localTimeToUtc(localDate, hour, 0, device.timeZone)
-        if (dueAt.getTime() <= now.getTime()) return
+        if (dueAt.getTime() <= after.getTime()) return
         const base = { installId: device.installId, tripId: trip.id, destinationId: destination.id, kind, localDate }
         plan.push({ ...base, key: reminderKey(base), dueAt, locArgs: args })
       }

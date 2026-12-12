@@ -112,15 +112,15 @@ Resources:
               - xray:PutTraceSegments
               - xray:PutTelemetryRecords
             Resource: '*'
-          # Secrets (Apple, APNs, admin key) are SecureString parameters under
-          # /<ResourcePrefix>/<env>/, encrypted with the AWS-managed aws/ssm key
-          # (free; no kms permission needed). Functions read them at cold start.
           # The push tick's schedule role (template.yaml, ScheduleV2) carries
           # this boundary too, so it may invoke the app's functions.
           - Sid: InvokeAppFunctions
             Effect: Allow
             Action: lambda:InvokeFunction
             Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-*'
+          # Secrets (Apple, APNs, admin key) are SecureString parameters under
+          # /<ResourcePrefix>/<env>/, encrypted with the AWS-managed aws/ssm key
+          # (free; no kms permission needed). Functions read them at cold start.
           - Sid: AppParameters
             Effect: Allow
             Action:

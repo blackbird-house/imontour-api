@@ -103,6 +103,49 @@ describe('DynamoReminderLedger', () => {
     expect(pointers().map((p) => p.reminderId)).toEqual(['r1'])
   })
 
+  it('throws, rather than treating it as a lost condition, when a transaction is cancelled by a throttle', async () => {
+    await ledger.add(USER, row('r1', '2027-03-29T08:00:00.000Z'))
+    const send = fake.client.send.bind(fake.client)
+    fake.client.send = (async (command: { input: { TransactItems?: unknown[] } }) => {
+      if (command.input.TransactItems) {
+        throw Object.assign(new Error('cancelled'), {
+          name: 'TransactionCanceledException',
+          CancellationReasons: command.input.TransactItems.map(() => ({ Code: 'ThrottlingError' })),
+        })
+      }
+      return send(command as never)
+    }) as typeof fake.client.send
+    const from = new Date('2027-03-29T08:00:00.000Z')
+    await expect(ledger.add(USER, row('r2', '2027-03-30T08:00:00.000Z'))).rejects.toThrow('cancelled')
+    await expect(ledger.move(USER, 'r1', from, new Date('2027-03-29T09:00:00.000Z'))).rejects.toThrow('cancelled')
+    await expect(ledger.drop(USER, 'r1', from)).rejects.toThrow('cancelled')
+  })
+
+  it('does not claim through a stale pointer left by a move', async () => {
+    await ledger.add(USER, row('r1', '2027-03-29T08:00:00.000Z'))
+    const old = new Date('2027-03-29T08:00:00.000Z')
+    await ledger.move(USER, 'r1', old, new Date('2027-03-29T12:00:00.000Z'))
+    const lease = new Date('2027-03-01T12:05:00Z')
+    expect(await ledger.claim({ userId: USER, reminderId: 'r1', dueAt: old }, clock.now(), lease)).toEqual({
+      kind: 'missing',
+    })
+    expect(stored('r1')!.state).toBe('pending')
+  })
+
+  it('leaves a row alone when a late release or finish arrives after another tick took it over', async () => {
+    const dueAt = new Date('2027-03-29T08:00:00.000Z')
+    const p = { userId: USER, reminderId: 'r1', dueAt }
+    await ledger.add(USER, row('r1', dueAt.toISOString()))
+    await ledger.claim(p, clock.now(), new Date('2027-03-01T12:05:00Z'))
+    await ledger.finish(p, 'sent')
+    await ledger.release(p)
+    expect(stored('r1')!.state).toBe('sent')
+    await ledger.add(USER, row('r2', dueAt.toISOString()))
+    await ledger.finish({ ...p, reminderId: 'r2' }, 'skipped')
+    expect(stored('r2')!.state).toBe('pending')
+    expect(pointers().map((x) => x.reminderId)).toEqual(['r2'])
+  })
+
   it('keeps a mark renewed after it was read', async () => {
     await ledger.mark([USER, USER])
     const [first] = await ledger.marked(10)

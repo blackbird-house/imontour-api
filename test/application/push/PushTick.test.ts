@@ -309,6 +309,61 @@ describe('the push tick', () => {
     expect(sender.sent).toHaveLength(2)
   })
 
+  it('still sends a reminder that falls due just as its user is rescheduled', async () => {
+    await putDevice('install-1')
+    await putTrip({ id: 'trip-1' })
+    await tick()
+    at('2027-03-29T08:00:05Z')
+    await putDevice('install-1') // the app opened at 08:55 local: a device upsert marks the user
+    const { reschedule, send } = await tick()
+    expect(reschedule).toMatchObject({ dropped: 0 })
+    expect(send).toMatchObject({ sent: 1 })
+  })
+
+  it('sends a reminder due a little before the trip was added, within the send window', async () => {
+    await putDevice('install-1')
+    at('2027-03-29T08:30:00Z')
+    await putTrip({ id: 'trip-1' })
+    expect((await tick()).send).toMatchObject({ sent: 1 })
+    expect(sender.sent[0]!.message).toMatchObject({ locArgs: ['3', 'London'] })
+  })
+
+  it('reschedules the other users when one fails, keeps its mark, and reports the error', async () => {
+    await putDevice('install-1')
+    await putTrip({ id: 'trip-1' })
+    await putDevice('install-2', {}, 'user-0')
+    const load = ledger.loadUser.bind(ledger)
+    ledger.loadUser = async (userId) => {
+      if (userId === 'user-0') throw new Error('bad item')
+      return load(userId)
+    }
+    const { reschedule } = await tick()
+    expect(reschedule).toMatchObject({ users: 1, added: 2, errors: 1 })
+    expect(ledger.marks.has('user-0')).toBe(true)
+    expect(ledger.marks.has(USER)).toBe(false)
+  })
+
+  it('sends the other reminders when one throws, and releases the one that failed', async () => {
+    await putDevice('install-1')
+    await putDevice('install-2')
+    await putTrip({ id: 'trip-1' })
+    await tick()
+    at('2027-03-29T08:05:00Z')
+    const send = sender.send.bind(sender)
+    let calls = 0
+    sender.send = async (target, message) => {
+      if (++calls === 1) throw new Error('socket hang up')
+      return send(target, message)
+    }
+    expect((await tick()).send).toMatchObject({ sent: 1, errors: 1 })
+    expect(
+      rows()
+        .filter((r) => r.kind === 'tripStart')
+        .map((r) => r.state)
+        .sort(),
+    ).toEqual(['pending', 'sent'])
+  })
+
   it('skips when the device turned reminders off or the trip is gone, at send time', async () => {
     await putDevice('install-1')
     await putTrip({ id: 'trip-1' })

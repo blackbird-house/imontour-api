@@ -1,11 +1,19 @@
-import { planReminders, type PlannedReminder } from '../../domain/push/Reminder.js'
+import { SEND_WINDOW_MS, planReminders, type PlannedReminder } from '../../domain/push/Reminder.js'
 import type { Clock } from '../ports/Clock.js'
 import type { ReminderIds, ReminderLedger, RescheduleMark, WorkBudget } from './ReminderLedger.js'
 
 /** Marks read per query. */
 const MARK_BATCH = 25
 
-export type RescheduleReport = { users: number; added: number; moved: number; dropped: number; finished: boolean }
+export type RescheduleReport = {
+  users: number
+  added: number
+  moved: number
+  dropped: number
+  /** Users that threw; their marks stay for the next tick. */
+  errors: number
+  finished: boolean
+}
 
 /**
  * Tick step 1: recomputes the reminders of every user marked for rescheduling and brings their ledger in line,
@@ -13,6 +21,10 @@ export type RescheduleReport = { users: number; added: number; moved: number; dr
  * claimed or skipped), moves a pending row whose due time changed, and drops pending rows no longer wanted. The
  * mark is cleared only when the user is done and was not marked again meanwhile; when the budget runs out the mark
  * stays, and the next tick starts that user again (every step is safe to repeat).
+ *
+ * Reminders are planned from the start of the send window, not from now, so a pending reminder that is due but
+ * still sendable is wanted, and kept for the send step, rather than dropped. A user that throws is logged by id,
+ * keeps their mark and is skipped for the rest of the tick; the others go on.
  */
 export class RescheduleMarkedUsers {
   constructor(
@@ -23,7 +35,7 @@ export class RescheduleMarkedUsers {
   ) {}
 
   async execute(): Promise<RescheduleReport> {
-    const report: RescheduleReport = { users: 0, added: 0, moved: 0, dropped: 0, finished: false }
+    const report: RescheduleReport = { users: 0, added: 0, moved: 0, dropped: 0, errors: 0, finished: false }
     const seen = new Set<string>()
     for (;;) {
       if (!(await this.budget.next())) return report
@@ -35,7 +47,16 @@ export class RescheduleMarkedUsers {
         return report
       }
       for (const mark of marks) {
-        if (!(await this.reschedule(mark, report))) return report
+        let done: boolean
+        try {
+          done = await this.reschedule(mark, report)
+        } catch (err) {
+          console.error(`reschedule of user ${mark.userId} failed: ${(err as Error).name}: ${(err as Error).message}`)
+          seen.add(`${mark.userId}@${mark.markedAt}`)
+          report.errors += 1
+          continue
+        }
+        if (!done) return report
         seen.add(`${mark.userId}@${mark.markedAt}`)
         report.users += 1
       }
@@ -47,7 +68,8 @@ export class RescheduleMarkedUsers {
     if (!(await this.budget.next())) return false
     const { trips, devices, rows } = await this.ledger.loadUser(mark.userId)
     const wanted = new Map<string, PlannedReminder>()
-    for (const r of planReminders(trips, devices, this.clock.now())) wanted.set(this.ids.reminderId(r.key), r)
+    for (const r of planReminders(trips, devices, new Date(this.clock.now().getTime() - SEND_WINDOW_MS)))
+      wanted.set(this.ids.reminderId(r.key), r)
     const stored = new Map(rows.map((r) => [r.reminderId, r]))
 
     for (const [reminderId, r] of wanted) {

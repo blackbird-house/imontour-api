@@ -22,6 +22,7 @@ export class CreateTrip {
     const trip = newTrip(input.id ?? this.ids.newId(), input, this.clock.now())
     await this.reschedule.mark([userId])
     await this.trips.create(userId, trip)
+    await this.reschedule.mark([userId])
     return trip
   }
 }

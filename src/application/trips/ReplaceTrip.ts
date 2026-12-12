@@ -34,6 +34,7 @@ export class ReplaceTrip {
     await this.reschedule.mark([userId])
     const trip = await this.trips.replace(userId, tripId, expectedRevision, input, this.clock.now())
     if (!trip) throw new NotFoundError()
+    await this.reschedule.mark([userId])
     return trip
   }
 }

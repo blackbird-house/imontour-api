@@ -181,6 +181,7 @@ export class DynamoUserRepository implements UserRepository {
           KeyConditionExpression: 'pk = :pk',
           ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
           ProjectionExpression: 'pk, sk',
+          ConsistentRead: true,
           ExclusiveStartKey: lastKey,
         }),
       )

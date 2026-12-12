@@ -29,6 +29,7 @@ export class RenameTrip {
     await this.reschedule.mark([userId])
     const trip = await this.trips.rename(userId, tripId, name, this.clock.now(), expectedRevision)
     if (!trip) throw new NotFoundError()
+    await this.reschedule.mark([userId])
     return trip
   }
 }

@@ -11,7 +11,15 @@ import type { PushSender } from '../ports/PushSender.js'
 import type { TripRepository } from '../trips/TripRepository.js'
 import type { DuePointer, LedgerRow, ReminderLedger, WorkBudget } from './ReminderLedger.js'
 
-export type SendReport = { sent: number; skipped: number; failed: number; stale: number; finished: boolean }
+export type SendReport = {
+  sent: number
+  skipped: number
+  failed: number
+  stale: number
+  /** Reminders whose handling threw; released for the next tick where possible. */
+  errors: number
+  finished: boolean
+}
 
 /**
  * Tick step 2: sends the reminders due in the last {@link SEND_WINDOW_MS}. Each is claimed first (so two ticks
@@ -19,7 +27,9 @@ export type SendReport = { sent: number; skipped: number; failed: number; stale:
  * no longer this user's, has no token, has reminders off, when the trip is gone, when it is more than the window
  * late, or when the device schedules this trip itself and is up to date (decision 4). A dead token removes the
  * device; a failed send goes back to pending for the next tick. The collapse id is the reminder id, so a resend
- * after a crash replaces the first notification on the phone.
+ * after a crash replaces the first notification on the phone: delivery is at least once, collapsed, not strictly
+ * once (a crash or timeout after APNs accepted it, before the row is finished, resends it after the lease).
+ * A reminder whose handling throws is logged by id and released; the rest go on.
  */
 export class SendDueReminders {
   constructor(
@@ -32,7 +42,7 @@ export class SendDueReminders {
   ) {}
 
   async execute(): Promise<SendReport> {
-    const report: SendReport = { sent: 0, skipped: 0, failed: 0, stale: 0, finished: false }
+    const report: SendReport = { sent: 0, skipped: 0, failed: 0, stale: 0, errors: 0, finished: false }
     const now = this.clock.now()
     for (const pointer of await this.ledger.due(new Date(now.getTime() - SEND_WINDOW_MS), now)) {
       if (!(await this.budget.next())) return report
@@ -43,7 +53,13 @@ export class SendDueReminders {
         report.stale += 1
         continue
       }
-      report[await this.deliver(pointer, claim.row, now)] += 1
+      try {
+        report[await this.deliver(pointer, claim.row, now)] += 1
+      } catch (err) {
+        console.error(`reminder ${pointer.reminderId} failed: ${(err as Error).name}: ${(err as Error).message}`)
+        report.errors += 1
+        await this.ledger.release(pointer).catch(() => undefined)
+      }
     }
     report.finished = true
     return report

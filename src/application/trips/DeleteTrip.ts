@@ -15,5 +15,6 @@ export class DeleteTrip {
     await this.reschedule.mark([input.userId])
     const deleted = await this.trips.remove(input.userId, input.tripId)
     if (!deleted) throw new NotFoundError()
+    await this.reschedule.mark([input.userId])
   }
 }
