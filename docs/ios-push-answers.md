@@ -51,7 +51,7 @@ Stages 2 and 3 are built and merged; they reach dev with the next deploy. Every 
 ```
 
 - `apns-collapse-id` is the announcement id, and `apns-expiration` is 24 hours after the send. Only devices with `preferences.announcements` true receive it, and turning it off stops one already queued.
-- A device registered before this ships joins the announcement audience at its next `PUT`, which you send at least hourly while the app is used.
+- A device registered before this ships joins the announcement audience at its next `PUT` (you send one at most hourly while the app is used, so it joins the next time the app is used).
 
 **Retention.** Every `PUT` moves the device's 90-day clock forward. A device past 90 days is gone for the API at once (no reminders, not counted in the 20-device cap) and deleted within a few days; registering it again starts a fresh record.
 

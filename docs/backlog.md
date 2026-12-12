@@ -69,7 +69,7 @@ Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (Dyna
 | 43 | **Lint `infra/aws/guardrails.yaml` in CI** | `sam validate --lint` fails on its W1030 warnings (`TableName`); give the parameter a `MinLength` or default, then add it to `ci.yml`. |
 | 44 | **Pin the DynamoDB Local image** | `docker-compose.yml` uses `:latest`, and CI now runs it. |
 | 45 | **Confirm the push localization keys with the app team** | `PUSH_TRIP_START_*` and `PUSH_LEAVING_SOON_*` and their argument order are our proposal ([reply](ios-push-answers.md)); reminders are sent with them. Rename in `src/domain/push/Reminder.ts` if the app answers differently, before the app ships its strings. |
-| 46 | **Announcement audience for devices registered before push/9** | They join at their next registration, which the app sends at least hourly while used, so it fills within a day of the deploy. A one-off backfill is only worth it if an announcement must go out on deploy day. |
+| 46 | **Announcement audience for devices registered before push/9** | They join at their next registration, which the app sends (at most hourly) while it is used, so the audience fills as people open the app after the deploy. A one-off backfill is only worth it if an announcement must reach devices that have not been opened since. |
 | 47 | **First real announcement and reminder in dev** | The admin function's write permission (limited to the `ANNOUNCEMENT` partitions) and APNs delivery from the tick are untested in AWS until the epic is deployed: send a dry run, then one announcement to a test phone, and watch a reminder arrive. |
 
 ## Things we decided not to do, and why
