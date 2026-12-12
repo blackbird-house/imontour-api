@@ -335,6 +335,12 @@ Resources:
                 Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub '${ArtifactsBucket.Arn}/*'
+              # `sam deploy --role-arn` expands the SAM transform as this role; without
+              # this, CreateChangeSet fails on aws:transform/Serverless-2016-10-31.
+              - Sid: SamTransform
+                Effect: Allow
+                Action: cloudformation:CreateChangeSet
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31'
 
   GitHubDeployRole:
     Type: AWS::IAM::Role
