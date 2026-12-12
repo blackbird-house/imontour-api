@@ -1,0 +1,26 @@
+# Keeps one release PR open against main from the Conventional Commits merged there,
+# and tags vX.Y.Z with a GitHub release when the owner merges it.
+# See CLAUDE.md "Versioning" and release-please-config.json.
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          target-branch: main
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
