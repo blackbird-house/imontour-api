@@ -123,3 +123,89 @@ describe('POST /v1/admin/export', () => {
     expect(Object.keys((buildOpenApiDocument() as { paths: object }).paths)).not.toContain('/v1/admin/export')
   })
 })
+
+describe('POST /v1/admin/announcements', () => {
+  const body = { title: { en: 'News' }, body: { en: 'Something new' }, dryRun: false }
+
+  function announce(json: unknown, options: { key?: string | null; adminApiKey?: string | null } = {}) {
+    const t = createMemoryHandlers({
+      adminApiKey: options.adminApiKey,
+      clock: new FixedClock(new Date('2026-12-11T09:00:00.000Z')),
+    })
+    const send = (
+      next: unknown = json,
+      key: string | null = options.key === undefined ? TEST_ADMIN_KEY : options.key,
+    ) =>
+      t.call('/v1/admin/announcements', {
+        method: 'POST',
+        headers: key === null ? {} : { Authorization: `Bearer ${key}` },
+        json: next,
+      })
+    return { t, send }
+  }
+
+  it('accepts an announcement with 202 and answers 429 with Retry-After to the next one', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { send } = announce(body)
+    const first = await send()
+    expect(first.status).toBe(202)
+    expect(first.json()).toEqual({ devices: 0, id: expect.any(String), sendAt: '2026-12-11T09:00:00.000Z' })
+    const second = await send()
+    expect(second.status).toBe(429)
+    expect(second.header('retry-after')).toBe('86400')
+    expect(second.json()).toEqual({
+      error: { code: 'rate_limited', message: 'One announcement is allowed every 24 hours' },
+    })
+  })
+
+  it('answers a dry run with the device count and stores nothing', async () => {
+    const { t, send } = announce({ ...body, dryRun: true })
+    const res = await send()
+    expect(res.status).toBe(200)
+    expect(res.json()).toEqual({ dryRun: true, devices: 0 })
+    expect(t.announcements.all()).toEqual([])
+  })
+
+  it('is 401 without the key and 404 when no key is configured', async () => {
+    expect((await announce(body, { key: null }).send()).status).toBe(401)
+    expect((await announce(body, { key: 'wrong' }).send()).status).toBe(401)
+    expect((await announce(body, { adminApiKey: null }).send()).status).toBe(404)
+  })
+
+  it.each([
+    ['no English title', { title: { pt: 'Novidades' }, body: { en: 'x' } }],
+    ['no body', { title: { en: 'x' }, dryRun: false }],
+    ['no dryRun, which must never default to sending', { title: { en: 'x' }, body: { en: 'x' } }],
+    ['an empty text', { title: { en: ' ' }, body: { en: 'x' } }],
+    ['a title over 100 characters', { title: { en: 'x'.repeat(101) }, body: { en: 'x' } }],
+    ['a body over 500 characters', { title: { en: 'x' }, body: { en: 'x'.repeat(501) } }],
+    ['a locale key that is not a tag', { title: { en: 'x', 'not a tag': 'y' }, body: { en: 'x' } }],
+    ['a misspelt filter', { ...body, platform: ['ios'] }],
+    ['an empty platform list', { ...body, platforms: [] }],
+    ['an unknown platform', { ...body, platforms: ['android'] }],
+    ['a version that is not numbers', { ...body, minAppVersion: 'latest' }],
+    ['a send time that is not a time', { ...body, sendAt: 'tomorrow' }],
+    ['a send time over 30 days ahead', { ...body, sendAt: '2027-02-01T00:00:00Z' }],
+  ])('is 422 for %s', async (_name, json) => {
+    const res = await announce(json).send()
+    expect(res.status).toBe(422)
+    expect(res.json()).toMatchObject({ error: { code: 'unprocessable' } })
+  })
+
+  it('is 413 for a body over 8 KB', async () => {
+    const res = await announce({ ...body, pad: 'x'.repeat(9000) }).send()
+    expect(res.status).toBe(413)
+  })
+
+  it('logs the id and the count, never the words', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const res = await announce(body).send()
+    expect(info).toHaveBeenCalledExactlyOnceWith(
+      `admin announcement ${res.json().id}: 0 device(s), send at 2026-12-11T09:00:00.000Z (request req-test)`,
+    )
+  })
+
+  it('is not in the OpenAPI document', () => {
+    expect(Object.keys((buildOpenApiDocument() as { paths: object }).paths)).not.toContain('/v1/admin/announcements')
+  })
+})

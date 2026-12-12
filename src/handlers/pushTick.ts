@@ -16,10 +16,10 @@ export async function handler(): Promise<TickReport> {
     throw err
   })
   const report = await (await ready)()
-  // One line per tick, ids only: what was rescheduled and sent, for the logs and the errors alarm.
+  // One line per tick, counts only: what was rescheduled and sent, for the logs and the errors alarm.
   console.log(JSON.stringify({ tick: report }))
   // A user or reminder that failed did not stop the others; fail the run afterwards so the errors alarm sees it.
-  const errors = report.reschedule.errors + (report.send?.errors ?? 0)
+  const errors = report.reschedule.errors + (report.send?.errors ?? 0) + (report.announcements?.errors ?? 0)
   if (errors > 0) throw new Error(`push tick: ${errors} item(s) failed; see the log lines above`)
   return report
 }

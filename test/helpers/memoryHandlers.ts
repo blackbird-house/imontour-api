@@ -25,6 +25,7 @@ import { createAuthenticator, type Authenticator } from '../../src/adapters/http
 import type { HttpEvent, JwtClaims } from '../../src/adapters/http/event.js'
 import { defineRoutes, type HttpHandler } from '../../src/adapters/http/handler.js'
 import type { HttpResponse } from '../../src/adapters/http/response.js'
+import { DynamoAnnouncementStore } from '../../src/adapters/dynamo/DynamoAnnouncementStore.js'
 import { adminRoutes } from '../../src/adapters/http/routes/admin.js'
 import { configRoutes } from '../../src/adapters/http/routes/config.js'
 import { deviceRoutes, type PushConfig } from '../../src/adapters/http/routes/devices.js'
@@ -33,6 +34,8 @@ import { meRoutes } from '../../src/adapters/http/routes/me.js'
 import { tripRoutes } from '../../src/adapters/http/routes/trips.js'
 import { randomIds } from '../../src/adapters/system/randomIds.js'
 import { systemClock } from '../../src/adapters/system/systemClock.js'
+import { CreateAnnouncement } from '../../src/application/push/CreateAnnouncement.js'
+import { FakeDynamo } from './fakeDynamo.js'
 import { MemoryTripRepository } from './fakePorts.js'
 
 export const TEST_PUSH_TOPIC = 'com.test.imontour'
@@ -140,6 +143,7 @@ const TEMPLATES = [
   '/v1/health',
   '/v1/config',
   '/v1/admin/export',
+  '/v1/admin/announcements',
 ]
 
 function matchPath(path: string): { template: string; params?: Record<string, string> } {
@@ -222,6 +226,7 @@ export function createMemoryHandlers(options: MemoryHandlersOptions = {}) {
   const users = new Map<string, User>()
   const identities = new Map<string, string>() // subject → userId
   const devices = new MemoryDeviceRepository()
+  const announcements = new FakeDynamo()
   const trips = new MemoryTripRepository()
 
   const userRepo: UserRepository = {
@@ -314,6 +319,11 @@ export function createMemoryHandlers(options: MemoryHandlersOptions = {}) {
     ...configRoutes({ remoteConfig: options.remoteConfig ?? (unused as RemoteConfigSource) }),
     ...adminRoutes({
       exportUserData: new ExportUserData(exportReader, clock),
+      createAnnouncement: new CreateAnnouncement(
+        new DynamoAnnouncementStore(announcements.client, 'table', clock),
+        clock,
+        randomIds,
+      ),
       apiKey: options.adminApiKey === null ? undefined : (options.adminApiKey ?? TEST_ADMIN_KEY),
     }),
   })
@@ -338,6 +348,8 @@ export function createMemoryHandlers(options: MemoryHandlersOptions = {}) {
     call,
     users,
     devices,
+    /** The table behind the announcement route. */
+    announcements,
     trips,
     sent,
     pushState,

@@ -82,7 +82,12 @@ describe('route contract', () => {
       .filter((r) => r.Type === 'AWS::Serverless::Function')
       .flatMap((r) => Object.values(r.Properties.Events ?? {}).filter(isPublic))
       .map((e) => `${e.Properties.Method.toUpperCase()} ${e.Properties.Path}`)
-    expect(sorted(publicRoutes)).toEqual(['GET /v1/config', 'GET /v1/health', 'POST /v1/admin/export'])
+    expect(sorted(publicRoutes)).toEqual([
+      'GET /v1/config',
+      'GET /v1/health',
+      'POST /v1/admin/announcements',
+      'POST /v1/admin/export',
+    ])
   })
 
   it('points each function at an entry point that exists', () => {

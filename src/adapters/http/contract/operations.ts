@@ -564,7 +564,7 @@ export const OPERATIONS = [
 ] as const
 
 /** Operations that are not published in openapi.yaml but are routes in template.yaml and a handler. */
-export const UNPUBLISHED_ROUTE_KEYS = ['POST /v1/admin/export'] as const
+export const UNPUBLISHED_ROUTE_KEYS = ['POST /v1/admin/export', 'POST /v1/admin/announcements'] as const
 
 /** `METHOD /path`, the routeKey API Gateway puts on the event (`GET /v1/trips/{id}`). */
 export function routeKey(operation: Pick<RouteConfig, 'method' | 'path'>): string {

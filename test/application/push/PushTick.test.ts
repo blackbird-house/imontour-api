@@ -105,6 +105,7 @@ function tick(budget = new StepBudget()) {
   return new RunPushTick(
     new RescheduleMarkedUsers(ledger, plainReminderIds, clock, budget),
     new SendDueReminders(ledger, devices, trips, sender, clock, budget),
+    null,
   ).execute()
 }
 
