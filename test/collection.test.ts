@@ -95,6 +95,12 @@ describe('Bruno collection', () => {
     }
   })
 
+  it('points the dev environment at the deployed API Gateway, not the retired Vercel host', () => {
+    const dev = buildBrunoFiles(doc)['collections/imontour-api/environments/dev.yml']!
+    expect(dev).toContain('value: "https://t7tass5tdd.execute-api.eu-north-1.amazonaws.com"')
+    expect(dev).not.toContain('vercel.app')
+  })
+
   it('lists the collection in the workspace file', () => {
     const workspace = buildBrunoFiles(doc)['workspace.yml']!
     expect(workspace).toContain('type: workspace')

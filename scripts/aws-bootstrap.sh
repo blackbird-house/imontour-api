@@ -15,7 +15,10 @@ set -euo pipefail
 env="${1:-}"
 case "$env" in dev|staging|prod) ;; *) echo "usage: $0 <dev|staging|prod>" >&2; exit 2;; esac
 
-repo="blackbird-house/imontour-api"
+# The OIDC subject GitHub sends for this repo. It uses immutable subjects (owner and repo ids in
+# the name), so a deleted and re-created repo of the same name cannot take over the roles. Check:
+#   gh api repos/blackbird-house/imontour-api/actions/oidc/customization/sub --jq .sub_claim_prefix
+repo="blackbird-house@168590626/imontour-api@1426717608"
 profile="imontour-$env"
 region="eu-north-1"
 stack="imontour-bootstrap"

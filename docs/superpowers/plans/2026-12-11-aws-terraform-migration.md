@@ -43,6 +43,7 @@ $10/month cap in total (dev $2, staging $2, prod $6), so API Gateway HTTP API is
 | The age private keys | Password manager, laptop, GitHub secrets | They decrypt everything, so they can't sit next to what they protect |
 | Retiring Supabase: disconnect its GitHub integration (the "Supabase Preview" check on PRs), then delete the Supabase project | Supabase dashboard (project > Integrations; project settings) | Supabase's GitHub app and projects are managed in its dashboard; nothing in this repo creates or removes them |
 | Signing in (`aws login`) | Browser | Short-lived sessions by design |
+| GitHub repository settings: Actions may create pull requests, branch and tag rulesets | GitHub settings | Set in the repository's settings (the GitHub Terraform provider could manage them later) |
 
 ## Layout
 

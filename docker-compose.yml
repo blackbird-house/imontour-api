@@ -1,0 +1,14 @@
+# DynamoDB Local for development and for the adapter tests. Data lives in memory: `docker compose
+# down` (or a restart) empties it, and `npm run dynamo:init` recreates the table.
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    command: ['-jar', 'DynamoDBLocal.jar', '-inMemory', '-sharedDb']
+    ports:
+      - '127.0.0.1:8000:8000'
+    healthcheck:
+      # The image has no curl; a bare TCP connect to the port is enough to know it is up.
+      test: ['CMD-SHELL', 'bash -c "echo > /dev/tcp/127.0.0.1/8000"']
+      interval: 2s
+      timeout: 3s
+      retries: 15
