@@ -1,6 +1,6 @@
 /**
  * Builds the DynamoDB Local table definition from the `Table` resource in `template.yaml`, so the
- * local table has the same keys (and, when they come back, the same indexes) as the deployed one.
+ * local table has the same keys and indexes as the deployed one.
  * Only the shape is copied: capacity, tags and deletion protection mean nothing to DynamoDB Local.
  */
 
@@ -13,6 +13,7 @@ export type LocalTableDefinition = {
   KeySchema: NonNullable<CreateTableCommandInput['KeySchema']>
   AttributeDefinitions: NonNullable<CreateTableCommandInput['AttributeDefinitions']>
   GlobalSecondaryIndexes?: CreateTableCommandInput['GlobalSecondaryIndexes']
+  LocalSecondaryIndexes?: CreateTableCommandInput['LocalSecondaryIndexes']
   /** Attribute DynamoDB expires items by (TTL), if the template enables it. Set with `UpdateTimeToLive`. */
   ttlAttribute?: string
 }
@@ -22,6 +23,7 @@ type TemplateTable = {
     KeySchema: NonNullable<CreateTableCommandInput['KeySchema']>
     AttributeDefinitions: NonNullable<CreateTableCommandInput['AttributeDefinitions']>
     GlobalSecondaryIndexes?: { IndexName: string; KeySchema: unknown; Projection: unknown }[]
+    LocalSecondaryIndexes?: { IndexName: string; KeySchema: unknown; Projection: unknown }[]
     TimeToLiveSpecification?: { AttributeName: string; Enabled: boolean }
   }
 }
@@ -44,6 +46,13 @@ export function tableDefinitionFromTemplate(templateText: string, tableName: str
         KeySchema,
         Projection,
       })) as CreateTableCommandInput['GlobalSecondaryIndexes'],
+    }),
+    ...(p.LocalSecondaryIndexes && {
+      LocalSecondaryIndexes: p.LocalSecondaryIndexes.map(({ IndexName, KeySchema, Projection }) => ({
+        IndexName,
+        KeySchema,
+        Projection,
+      })) as CreateTableCommandInput['LocalSecondaryIndexes'],
     }),
     ...(ttl?.Enabled && { ttlAttribute: ttl.AttributeName }),
   }
