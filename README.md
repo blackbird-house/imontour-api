@@ -16,7 +16,7 @@ TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFor
 
 > **Local server: not available until Phase 4** of the serverless migration. The Postgres-based local server (`npm run dev`, `npm run local`, `npm run db:up`) was removed in Phase 1; Phase 4 brings it back with DynamoDB Local and `sam local start-api`. Until then the commands below describe the target workflow.
 
-Prerequisites: Node 22.9+ (`.nvmrc` pins 22).
+Prerequisites: Node 22, the exact version in `.nvmrc` (`nvm use`), and the npm version in `package.json` `packageManager`.
 
 ```sh
 npm ci
@@ -466,5 +466,11 @@ This repo follows a working agreement (see [`CLAUDE.md`](CLAUDE.md) and [ADR 000
 5. **Promote and release.** These are the owner's steps: a PR from `develop` into `staging`, then from `staging` into `main`, then tag `main`, then merge `main` back into `develop`. All use merge commits. Open release items are in [`docs/release/checklist.md`](docs/release/checklist.md).
 
 Nobody commits or pushes directly on `develop`, `staging`, `main` or an `epic/*` branch. Task claims, the autopilot pause and ledger, and the shared-resource lock are in `scripts/claim-task.sh`, `scripts/autopilot.sh` and `scripts/resource-lock.sh`. Decisions are in [`docs/adr/`](docs/adr/README.md), the shared terms in [`GLOSSARY.md`](GLOSSARY.md) and the layers in [`docs/architecture/layering.md`](docs/architecture/layering.md).
+
+### Versions and dependency updates
+
+- **API:** paths start with `/v1`; changes are additive, and a breaking change ships as `/v2` beside `/v1` with `Deprecation` and `Sunset` headers on the old routes. `info.version` in `openapi.yaml` is the `package.json` version, bumped at release (an API addition is a minor release). Trip documents carry their own `schemaVersion`.
+- **Dependencies** are pinned to exact versions (`.npmrc` has `save-exact=true`) with `package-lock.json` committed; install with `npm ci`. Node is pinned in `.nvmrc`, npm in `packageManager`, and GitHub Actions by commit SHA.
+- **Dependabot** (`.github/dependabot.yml`) opens update PRs into `develop` every week, for npm and GitHub Actions: minor and patch updates grouped in one PR, each major update in its own. They go through the same merge gate as any chore. Security updates open against `main` (Dependabot ignores `target-branch` for them) and are retargeted to `develop`.
 
 CI (`.github/workflows/ci.yml`) runs lint, format check, type-check, tests, and the OpenAPI, collection and legal-page checks on every pull request and on pushes to `develop`, `staging` and `main`. Nothing deploys today (Vercel is retired); deploys from GitHub Actions come in Phase 6 of the serverless migration.
