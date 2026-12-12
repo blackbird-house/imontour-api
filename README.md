@@ -347,18 +347,19 @@ The previous setup (Vercel functions, Supabase Postgres, `npm run migrate`) is r
 | Workflow | Runs on | What it does |
 |---|---|---|
 | [`ci.yml`](.github/workflows/ci.yml) | every pull request, pushes to `main`, and inside `deploy.yml` | format, lint, type-check, tests (with DynamoDB Local), OpenAPI, collection and legal checks; `sam validate --lint` and `sam build`. No AWS credentials |
-| [`deploy.yml`](.github/workflows/deploy.yml) | pushes to `develop`, `staging` and `v*` tags; by hand (`workflow_dispatch`) on one of those refs | runs `ci.yml`, then `sam build && sam deploy` to dev, staging or prod |
+| [`deploy.yml`](.github/workflows/deploy.yml) | pushes to `develop`, `staging` and `v*` tags; by hand (`workflow_dispatch`) on one of those refs | runs `ci.yml`, builds in a job with no AWS access, then `sam deploy`s the artifact to dev, staging or prod |
 | [`release-please.yml`](.github/workflows/release-please.yml) | pushes to `main` | keeps the release PR open; when a release is created, starts `deploy.yml` on the new tag |
 
 - **No stored keys.** The deploy job signs in with GitHub OIDC as `imontour-github-deploy` in that environment's project, which trusts only its own ref. Do not put `environment:` on the job: GitHub would change the token's subject and the role would refuse it.
 - **Settings** come from [`samconfig.toml`](samconfig.toml), as they do locally; the workflow writes its credentials to the same profile name, `imontour-<env>`.
 - **Merging is deploying.** A merge into `develop` deploys dev, a promotion into `staging` deploys staging, and merging the release PR deploys prod. There is no confirmation step (the change set is applied straight away).
+- **npm never runs next to credentials:** the build job has no `id-token`; the deploy job gets only the built artifact and `samconfig.toml`.
 - **Prod:** release-please tags `vX.Y.Z` with the workflow token, and such a tag starts no `push` workflow, so `release-please.yml` dispatches `deploy.yml` on the tag. A tag that is not on `main` is refused.
 - **Secrets are not deployed by CI.** The owner runs `scripts/aws-secrets.sh <env>` from a laptop (the age keys stay there). A function reads them at its next cold start.
 - **Before an environment's first CI deploy:** guardrails and bootstrap must be up to date in that project (`scripts/aws-guardrails.sh`, `scripts/aws-bootstrap.sh <env>`), with the same `bootstrap.yaml` as the branch being deployed.
 - **Redeploy or roll back:** run `deploy` again from the Actions tab on the branch or tag (an older `v*` tag redeploys that version to prod). A failed stack update rolls back on its own.
 
-**Set by hand in GitHub** (it cannot be kept in this repo): Settings → Actions → General → Workflow permissions → "Allow GitHub Actions to create and approve pull requests" (release-please needs it). Recommended: a ruleset for `v*` tags that blocks moving and deleting them, and required status checks (`verify`, `sam`) on `develop` and `staging` (not on `main`: CI does not run on release-please's PR).
+**Set by hand in GitHub** (it cannot be kept in this repo): Settings → Actions → General → Workflow permissions → "Allow GitHub Actions to create and approve pull requests" (release-please needs it). Recommended: a ruleset for `v*` tags that limits who can create, move and delete them (anyone who can push such a tag can deploy prod; the workflow's check that the tag is on `main` only catches mistakes; release-please must stay allowed to create them), and required status checks (`verify`, `sam`) on `develop` and `staging` (not on `main`: CI does not run on release-please's PR).
 
 ### Costs and free tier
 

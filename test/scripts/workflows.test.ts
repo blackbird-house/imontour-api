@@ -111,17 +111,18 @@ describe('deploy.yml', () => {
   it('deploys only after the checks, without GitHub environments (the role trusts the ref)', () => {
     const jobs = workflow('deploy.yml').jobs
     expect(jobs['checks']?.uses).toBe('./.github/workflows/ci.yml')
-    expect(jobs['deploy']?.needs).toBe('checks')
+    expect(jobs['build']?.needs).toBe('checks')
+    expect(jobs['deploy']?.needs).toBe('build')
     expect(jobs['deploy']).not.toHaveProperty('environment')
     expect(jobs['deploy']?.permissions).toEqual({ contents: 'read', 'id-token': 'write' })
   })
 
-  it('builds before it gets AWS credentials', () => {
-    const all = steps('deploy.yml')
-    const build = all.findIndex((step) => step.run?.includes('sam build'))
-    const credentials = all.findIndex((step) => step.uses?.startsWith('aws-actions/configure-aws-credentials@'))
-    expect(build).toBeGreaterThan(-1)
-    expect(credentials).toBeGreaterThan(build)
+  it('never runs anything from npm in a job that can get AWS credentials', () => {
+    const jobs = workflow('deploy.yml').jobs
+    expect(jobs['build']?.permissions?.['id-token']).toBeUndefined()
+    const deploy = (jobs['deploy']?.steps ?? []).map((step) => `${step.run ?? ''} ${step.uses ?? ''}`).join('\n')
+    expect(deploy).not.toMatch(/\bnpm\b|\bnpx\b|node_modules|sam build|setup-node/)
+    expect(deploy).toContain('sam deploy')
   })
 })
 
