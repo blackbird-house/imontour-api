@@ -6,7 +6,7 @@
  *   pk=USER#<userId>  sk=IDENTITY#<iss>#<sub>  → identity record, kept with the user (export, deletion)
  *   pk=IDENTITY#<iss>#<sub>  sk=OWNER          → which user an identity belongs to; written once with
  *                                                 attribute_not_exists(pk), so one sign-in is one user
- *   pk=USER#<userId>  sk=TRIP#<tripId>          → trip document
+ *   pk=USER#<userId>  sk=TRIP#<tripId>          → trip document (lsi1sk set on every write)
  *   pk=USER#<userId>  sk=DEVICE#<installId>     → device record
  *   pk=INSTALL#<installId>  sk=OWNER            → which user holds a device (moved on re-register)
  *   pk=USEDTOKEN#<sha256>  sk=USED              → a provider ID token already used to sign in; written
@@ -41,6 +41,9 @@ export const tableKeys = {
   profileSk: () => 'PROFILE',
   identitySk: (issuer: string, subject: string) => `IDENTITY#${issuer}#${subject}`,
   tripSk: (tripId: string) => `TRIP#${tripId}`,
+  /** lsi1 sort key of a trip: fixed width (ISO, milliseconds, UTC), so text order is time order. */
+  tripLsi1Sk: (updatedAt: string | Date, tripId: string) => `TRIP#${new Date(updatedAt).toISOString()}#${tripId}`,
+  tripLsi1Prefix: () => 'TRIP#',
   deviceSk: (installId: string) => `DEVICE#${installId}`,
   installPk: (installId: string) => `INSTALL#${installId}`,
   identityOwnerPk: (issuer: string, subject: string) => `IDENTITY#${issuer}#${subject}`,

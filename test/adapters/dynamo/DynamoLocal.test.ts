@@ -108,6 +108,38 @@ describe.skipIf(!dynamoLocalAvailable)('Dynamo adapters on DynamoDB Local', () =
       expect(await repo.remove(user, trip.id)).toBe(false)
     })
 
+    it('lists newest first across pages from lsi1, and an updated old trip jumps to the front', async () => {
+      const repo = new DynamoTripRepository(t.db, t.tableName)
+      const userId = randomUUID()
+      const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n))
+      const ids = [] as string[]
+      for (let n = 0; n < 5; n++) {
+        const trip = newTrip(randomUUID(), tripInput(`Trip ${n}`), at(n))
+        await repo.create(userId, trip)
+        ids.push(trip.id)
+      }
+      const walk = async (limit: number, afterFirst?: () => Promise<unknown>) => {
+        const seen: string[][] = []
+        let cursor: string | undefined
+        do {
+          const page = await repo.list(userId, { limit, cursor })
+          seen.push(page.items.map((x) => x.id))
+          cursor = page.nextCursor ?? undefined
+          if (seen.length === 1) await afterFirst?.()
+        } while (cursor)
+        return seen
+      }
+      expect(await walk(2)).toEqual([[ids[4], ids[3]], [ids[2], ids[1]], [ids[0]]])
+
+      await repo.rename(userId, ids[0]!, 'bumped', at(100))
+      expect((await repo.list(userId, { limit: 2 })).items.map((x) => x.id)).toEqual([ids[0], ids[4]])
+
+      // Updating a trip not yet seen, between pages: nothing repeats, nothing is lost behind the cursor.
+      const seen = (await walk(2, () => repo.rename(userId, ids[1]!, 'again', at(200)))).flat()
+      expect(new Set(seen).size).toBe(seen.length)
+      expect(seen).toEqual([ids[0], ids[4], ids[3], ids[2]])
+    })
+
     it("lists only the caller's trips", async () => {
       const repo = new DynamoTripRepository(t.db, t.tableName)
       const [a, b] = [randomUUID(), randomUUID()]
