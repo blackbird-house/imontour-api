@@ -180,8 +180,8 @@ src/
 
 ## Phase 6: CI and docs
 
-- [ ] **6.1** GitHub Actions: lint, `tsc`, vitest, `openapi:check`, `collection:check`, `sam validate --lint`, `sam build`. Deploy `develop` → dev, `staging` → staging, tag on `main` → prod, each through that project's GitHub OIDC deploy role from `bootstrap.yaml` (no long-lived keys).
-- [ ] **6.2** README: new architecture, setup (Phase 0), local loop, deploy, costs/free-tier table. Update `docs/backlog.md` (custom domain, Apple IdP, prod region split).
+- [x] **6.1** (workflows written 2026-12-12; the first CI deploy runs when the epic reaches `develop`) GitHub Actions: lint, `tsc`, vitest, `openapi:check`, `collection:check`, `sam validate --lint`, `sam build`. Deploy `develop` → dev, `staging` → staging, tag on `main` → prod, each through that project's GitHub OIDC deploy role from `bootstrap.yaml` (no long-lived keys).
+- [x] **6.2** (done 2026-12-12) README: new architecture, setup (Phase 0), local loop, deploy, costs/free-tier table. Update `docs/backlog.md` (custom domain, Apple IdP, prod region split).
 - [ ] **6.3** Update `.taskmaster` tasks from this plan.
 
 ## Risks and open questions
