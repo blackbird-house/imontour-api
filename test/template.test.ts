@@ -94,3 +94,16 @@ describe('template.yaml: data that outlives the stack', () => {
     expect(resource.UpdateReplacePolicy).toBe('Retain')
   })
 })
+
+describe('template.yaml: function roles the deploy role may create', () => {
+  // SAM attaches AWSXrayWriteOnlyAccess to every function role when Tracing is set (even PassThrough, which is
+  // Lambda's default), and bootstrap.yaml only lets CloudFormation attach AWSLambdaBasicExecutionRole and
+  // AWSXRayDaemonWriteAccess: the first dev deploy failed on exactly that.
+  it('sets no Tracing on any function', () => {
+    const globals = (template as unknown as { Globals: { Function: Record<string, unknown> } }).Globals.Function
+    expect(globals.Tracing).toBeUndefined()
+    for (const [name, r] of Object.entries(res)) {
+      if (r.Type === 'AWS::Serverless::Function') expect(r.Properties.Tracing, name).toBeUndefined()
+    }
+  })
+})
