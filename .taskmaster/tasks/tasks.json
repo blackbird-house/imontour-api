@@ -531,7 +531,7 @@
         "testStrategy": "npx vitest run; npm run openapi:check shows no diff apart from the issuer. Architecture test passes; use-case unit tests need no AWS; list pagination returns every trip exactly once, newest first. A multi-page user is exported whole; account deletion with throttled batch writes still deletes everything or fails loudly.",
         "priority": "high",
         "dependencies": [3],
-        "status": "in-progress",
+        "status": "done",
         "subtasks": [
           {
             "id": 1,
@@ -601,7 +601,7 @@
             "title": "Trips newest-first across pages (lsi1)",
             "description": "3.12 second bug: list trips newest first with a Query on lsi1 (ADR 0002), so updating an old trip puts it first on page 1. Needs serverless/8.",
             "details": "Plan: docs/superpowers/plans/2026-12-11-serverless-sam-migration.md, Phase 3 (3.12). Needs serverless/8 (lsi1 in template.yaml, DynamoDB Local and fakeDynamo) merged first. Every trip write (create, replace, rename) sets lsi1sk = TRIP#<updatedAt ISO>#<tripId> in the same write. ListTrips queries IndexName lsi1, pk = USER#<id>, begins_with(lsi1sk, 'TRIP#'), ScanIndexForward false; the index holds keys only, so fetch the page's trip summaries with one BatchGetItem (pages capped at 100 keys; retry UnprocessedKeys; skip trips deleted in between) and keep the page order. lsi1sk timestamps are fixed-width UTC ISO with milliseconds. The opaque cursor (adapters/dynamo/cursor.ts) encodes the index's LastEvaluatedKey. Nothing is deployed, so no backfill; if data exists by then, add a one-off backfill script and stop for the owner.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "testStrategy": "Updating an old trip puts it first on page 1; paging returns every trip exactly once, newest first, while trips are updated between pages; summaries match the page order; adapter test on DynamoDB Local."
           },
@@ -657,7 +657,7 @@
         "testStrategy": "test/template.test.ts: the Table has exactly one LSI, lsi1, KEYS_ONLY, and no GSI. test/scripts/tableDefinition.test.ts: the local definition carries the LSI. A DynamoDB Local test (under scripts/resource-lock.sh) queries lsi1 newest first. fakeDynamo has a test for the index order. npm run build, lint and format:check.",
         "priority": "high",
         "dependencies": [3],
-        "status": "pending"
+        "status": "done"
       }
     ],
     "metadata": {
