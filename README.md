@@ -16,7 +16,7 @@ TypeScript and DynamoDB, deployed to AWS Lambda behind API Gateway with CloudFor
 
 > **Local server: not available until Phase 4** of the serverless migration. The Postgres-based local server (`npm run dev`, `npm run local`, `npm run db:up`) was removed in Phase 1; Phase 4 brings it back with DynamoDB Local and `sam local start-api`. Until then the commands below describe the target workflow.
 
-Prerequisites: Node 22.9+ (`.nvmrc` pins 22).
+Prerequisites: Node 22, the exact version in `.nvmrc` (`nvm use`), and the npm version in `package.json` `packageManager`.
 
 ```sh
 npm ci
@@ -459,12 +459,20 @@ This repo follows a working agreement (see [`CLAUDE.md`](CLAUDE.md) and [ADR 000
 | `staging` | what is being prepared for release | pull requests from `develop` |
 | `main` | released code only, every release is tagged `vX.Y.Z` | pull requests from `staging` |
 
-1. **Epics.** Each Task Master tag gets an `epic/<tag>` branch from `develop`, with a draft PR into `develop` opened as soon as it is pushed. `develop` is merged into the epic (a merge commit, through a PR) whenever it moves.
+1. **Epics.** Each Task Master tag gets an `epic/<tag>` branch from `develop`, pushed without a PR; its PR into `develop` is opened only when the epic is complete and working: every task merged (a deferred task may stay out only if it waits on the owner or an outside party and the epic works without it), the latest `develop` merged in, and the build, static checks and full suite green. `develop` is merged into the epic (a merge commit, through a PR) whenever it moves.
 2. **One task, one branch.** Cut it from its epic (`develop` for an untagged chore) and name it `<type>/<task-id>-<slug>`, where type is `feature`, `fix` or `chore`. Commits are Conventional Commits (`type(scope): summary`) with a `Refs: <tag>/<id>` line.
-3. **Merge gate.** A task PR merges into its epic once CI passes (format, lint, type-check, OpenAPI/collection/legal checks) and an independent review finds nothing blocking. A PR with several commits is squash-merged; one with exactly one commit gets a merge commit.
-4. **Epic done.** The full test suite runs once (`npm test`), and its result and SHA go in the epic PR with example requests and responses. The owner merges it into `develop` with a merge commit.
-5. **Promote and release.** These are the owner's steps: a PR from `develop` into `staging`, then from `staging` into `main`, then tag `main`, then merge `main` back into `develop`. All use merge commits. Open release items are in [`docs/release/checklist.md`](docs/release/checklist.md).
+3. **PR descriptions.** A task or epic PR carries a `## Progress` checklist of every task of its epic, done ones checked and its own marked "← this PR": `npm run -s pr:progress -- <tag> --current <id>` prints it from Task Master. It is refreshed before merging.
+4. **Merge gate.** A task PR merges into its epic once CI passes (format, lint, type-check, OpenAPI/collection/legal checks) and an independent review finds nothing blocking. A PR with several commits is squash-merged; one with exactly one commit gets a merge commit.
+5. **Epic done.** The build, the static checks and the full test suite (`npm test`) run on the epic head, and the result and SHA go in the epic PR (re-run and updated whenever the head moves) with example requests and responses. A broken epic is never put up for merge: it is fixed first, or its PR goes back to draft until it is green. The owner merges it into `develop` with a merge commit.
+6. **Promote and release.** These are the owner's steps: a PR from `develop` into `staging`, then from `staging` into `main`, then merge the release PR that release-please keeps open against `main` (it bumps the version, writes `CHANGELOG.md` and tags `vX.Y.Z`), then merge `main` back into `develop`. Promotions use merge commits. Open release items are in [`docs/release/checklist.md`](docs/release/checklist.md).
 
 Nobody commits or pushes directly on `develop`, `staging`, `main` or an `epic/*` branch. Task claims, the autopilot pause and ledger, and the shared-resource lock are in `scripts/claim-task.sh`, `scripts/autopilot.sh` and `scripts/resource-lock.sh`. Decisions are in [`docs/adr/`](docs/adr/README.md), the shared terms in [`GLOSSARY.md`](GLOSSARY.md) and the layers in [`docs/architecture/layering.md`](docs/architecture/layering.md).
+
+### Versions and dependency updates
+
+- **API:** paths start with `/v1`; changes are additive, and a breaking change ships as `/v2` beside `/v1` with `Deprecation` and `Sunset` headers on the old routes. `info.version` in `openapi.yaml` is the `package.json` version, bumped at release (an API addition is a minor release). Trip documents carry their own `schemaVersion`.
+- **Releases:** release-please (`.github/workflows/release-please.yml`, `release-please-config.json`) keeps a release PR open against `main`. The PR titles decide the bump: `fix` patch, `feat` minor, `feat!` or a `BREAKING CHANGE:` footer major (minor while below 1.0.0); other types release nothing. Merging the release PR tags `vX.Y.Z` and writes `CHANGELOG.md`.
+- **Dependencies** are pinned to exact versions (`.npmrc` has `save-exact=true`) with `package-lock.json` committed; install with `npm ci`. Node is pinned in `.nvmrc`, npm in `packageManager`, and GitHub Actions by commit SHA.
+- **Dependabot** (`.github/dependabot.yml`) opens update PRs into `develop` every week, for npm and GitHub Actions: minor and patch updates grouped in one PR, each major update in its own. They go through the same merge gate as any chore. Security updates open against `main` (Dependabot ignores `target-branch` for them) and are retargeted to `develop`.
 
 CI (`.github/workflows/ci.yml`) runs lint, format check, type-check, tests, and the OpenAPI, collection and legal-page checks on every pull request and on pushes to `develop`, `staging` and `main`. Nothing deploys today (Vercel is retired); deploys from GitHub Actions come in Phase 6 of the serverless migration.
