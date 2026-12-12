@@ -2,6 +2,10 @@
 
 <!-- What changed and why. The squash title (several commits) or the commit itself (one commit) must be a Conventional Commit: type(scope): summary. Refs: <tag>/<id> -->
 
+## Progress
+
+<!-- Every task of the epic (Task Master tag) as a checklist: done ones checked, this PR's task(s) checked and marked "this PR". Generate it with `npm run -s pr:progress -- <tag> --current <id>` (no `--current` on an epic PR), and refresh it before merging. Untagged chores and Dependabot: "Untagged chore." -->
+
 ## Evidence
 
 <!-- What ran (compile, static checks, recorded golden/snapshot tests) and what did not (full suites run once per epic). Screenshots, sample requests, or "docs only". -->
