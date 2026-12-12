@@ -30,8 +30,15 @@ if (!tag || args.length > 1) {
   process.exit(2)
 }
 
+let file: TaskMasterFile
 try {
-  const file = JSON.parse(readFileSync(tasksPath, 'utf8')) as TaskMasterFile
+  file = JSON.parse(readFileSync(tasksPath, 'utf8')) as TaskMasterFile
+} catch (error) {
+  console.error(`Cannot read ${tasksPath}: ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(1)
+}
+
+try {
   process.stdout.write(renderProgress(file, tag, current ? current.split(',') : []))
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)

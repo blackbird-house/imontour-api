@@ -4,7 +4,7 @@
 
 ## Progress
 
-<!-- Every task of the epic (Task Master tag) as a checklist: done ones checked, this PR's task(s) checked and marked "this PR". Generate it with `npm run -s pr:progress -- <tag> --current <id>` (no `--current` on an epic PR), and refresh it before merging. Untagged chores and Dependabot: "Untagged chore." -->
+<!-- Every task of the epic (Task Master tag) as a checklist: done ones checked, this PR's task(s) checked and marked "← this PR". Generate it with `npm run -s pr:progress -- <tag> --current <id>` (no `--current` on an epic PR), and refresh it before merging. Untagged chores and Dependabot: "Untagged chore." -->
 
 ## Evidence
 

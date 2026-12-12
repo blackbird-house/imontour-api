@@ -48,8 +48,62 @@ describe('renderProgress', () => {
   it('marks a subtask as this PR without counting its parent as done', () => {
     const out = renderProgress(file, 'serverless', ['2.2'])
     expect(out).toContain('  - [x] 2.2. Index ← this PR')
-    expect(out).toContain('- [ ] 2. Data layer (in progress)')
+    expect(out).toContain('- [ ] 2. Data layer (in progress)\n')
     expect(out).toContain('1 of 3 tasks done')
+  })
+
+  it('counts deferred tasks in the header', () => {
+    const withDeferred: TaskMasterFile = {
+      chat: {
+        tasks: [
+          { id: 1, title: 'Rooms', status: 'done' },
+          { id: 2, title: 'Scanning', status: 'deferred' },
+          { id: 3, title: 'Moderation', status: 'review' },
+          { id: 4, title: 'Old idea', status: 'cancelled' },
+        ],
+      },
+    }
+    const out = renderProgress(withDeferred, 'chat')
+    expect(out).toContain('`chat`: 1 of 4 tasks done once this PR merges (1 deferred).')
+    expect(out).toContain('- [ ] 3. Moderation (in review)')
+    expect(out).toContain('- [ ] 4. Old idea (cancelled)')
+  })
+
+  it('checks the subtasks of a task this PR delivers', () => {
+    const out = renderProgress(file, 'serverless', ['2'])
+    expect(out).toContain('- [x] 2. Data layer ← this PR')
+    expect(out).toContain('  - [x] 2.1. Table\n')
+    expect(out).toContain('  - [x] 2.2. Index\n')
+  })
+
+  it('says how many subtasks a done task still has open', () => {
+    const doneParent: TaskMasterFile = {
+      t: {
+        tasks: [
+          {
+            id: 1,
+            title: 'Parent',
+            status: 'done',
+            subtasks: [
+              { id: 1, title: 'A', status: 'deferred' },
+              { id: 2, title: 'B', status: 'pending' },
+            ],
+          },
+        ],
+      },
+    }
+    const out = renderProgress(doneParent, 't')
+    expect(out).toContain('- [x] 1. Parent (2 subtasks open)')
+    expect(out).toContain('  - [ ] 1.1. A (deferred)')
+  })
+
+  it('trims ids and rejects empty ones', () => {
+    expect(renderProgress(file, 'serverless', [' 3 '])).toContain('- [x] 3. Deploy ← this PR')
+    expect(() => renderProgress(file, 'serverless', ['1', ''])).toThrow('Empty task id')
+  })
+
+  it('rejects a tag without a tasks list', () => {
+    expect(() => renderProgress({ broken: {} }, 'broken')).toThrow('Task Master tag "broken" has no tasks list')
   })
 
   it('rejects an unknown tag, naming the known ones', () => {
