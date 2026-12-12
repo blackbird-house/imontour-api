@@ -282,7 +282,7 @@
         "testStrategy": "Tests with a fake sender and the DynamoDB fake: filters select the right devices; announcements false never receive; dry run sends and stores nothing; a scheduled send goes out once on the tick even if the tick is retried; a large audience spans several ticks via the cursor; a second announcement within 24 hours is 429; deleting the account removes its audience items.",
         "priority": "low",
         "dependencies": [7],
-        "status": "pending",
+        "status": "done",
         "subtasks": []
       },
       {
