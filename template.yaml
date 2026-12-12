@@ -461,8 +461,9 @@ Resources:
             Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /v1/config, Auth: { Authorizer: NONE } },
           }
 
-  # Operator-only data export. Not behind Cognito: it checks its own API key
-  # (SecureString <SECRETS_PATH>admin-api-key) and answers 404 when none is set.
+  # Operator-only data export and announcements. Not behind Cognito: they check
+  # their own API key (SecureString <SECRETS_PATH>admin-api-key) and answer 404
+  # when none is set.
   AdminFunction:
     Type: AWS::Serverless::Function
     Metadata:
@@ -479,7 +480,7 @@ Resources:
           - src/handlers/admin.ts
     Properties:
       FunctionName: !Sub 'imontour-${Stage}-admin'
-      Description: Operator data export (own API key)
+      Description: Operator export and announcements (own API key)
       Handler: src/handlers/admin.handler
       LoggingConfig:
         LogGroup: !Ref AdminLogs
@@ -491,6 +492,14 @@ Resources:
           SECRETS_PATH: !Sub '/imontour/${Stage}/'
       Policies:
         - DynamoDBReadPolicy: { TableName: !Ref Table }
+        # Announcements: the only two partitions this function may write.
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem]
+              Resource: !GetAtt Table.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [ANNOUNCEMENT, ANNOUNCEMENT_LIMIT]
         # Only the admin key, not the Apple or APNs keys.
         - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/admin-api-key' }
       Events:
@@ -498,6 +507,12 @@ Resources:
           {
             Type: HttpApi,
             Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /v1/admin/export, Auth: { Authorizer: NONE } },
+          }
+        Announcements:
+          {
+            Type: HttpApi,
+            Properties:
+              { ApiId: !Ref HttpApi, Method: POST, Path: /v1/admin/announcements, Auth: { Authorizer: NONE } },
           }
 
   # Push reminders (docs/push/decisions.md, decisions 1–2). EventBridge
