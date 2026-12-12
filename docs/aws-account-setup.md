@@ -108,7 +108,7 @@ While on the Free plan nothing is charged. These rules are for life after
 | Need | Free choice | Avoid (costs money) |
 | --- | --- | --- |
 | HTTP entry point | **Lambda Function URL** + JWT check in the app (the app already verifies Cognito JWTs) | API Gateway HTTP API: only 12-month free, then about $1 per million calls |
-| Database | DynamoDB **provisioned** capacity, total ≤ 25 WCU / 25 RCU across all envs (dev 5/5, staging 5/5, prod 15/15; the table has no secondary index), ≤ 25 GB | On-demand capacity, PITR, backups, global tables |
+| Database | DynamoDB **provisioned** capacity, total ≤ 25 WCU / 25 RCU across all envs (dev 5/5, staging 5/5, prod 15/15; one local index, lsi1, shares the table capacity), ≤ 25 GB | On-demand capacity, PITR, backups, global tables |
 | Auth | Cognito user pools, Essentials/Lite tier, ≤ 10,000 MAU | Plus tier, SMS MFA |
 | Config/secrets | SSM Parameter Store **standard** parameters | Secrets Manager ($0.40/secret/month), customer-managed KMS keys ($1/month) |
 | Logs/metrics | CloudWatch Logs with 7–14 day retention, ≤ 10 alarms per project | Detailed metrics, dashboards beyond 3, long retention |
@@ -180,9 +180,10 @@ address given to the script.
    No keys stored anywhere; `aws login` sessions last 12 hours and renew for 90
    days.
 
-### Phase 5: CI deploys (decide later, before release)
+### Phase 5: CI deploys
 GitHub OIDC works (see section 1), so CI deploys use `bootstrap.yaml` as
 designed, one OIDC provider and deploy role per project. No keys anywhere.
+The workflow is `.github/workflows/deploy.yml`; see the README, "CI and deploys".
 
 ### Phase 6: Before the Free plan ends (you + me, May 2027)
 - Upgrade to Paid, set a spend limit per project (minimum $20, it pauses the

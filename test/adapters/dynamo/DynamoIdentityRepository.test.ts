@@ -51,6 +51,26 @@ describe('DynamoIdentityRepository.resolveUserId', () => {
     expect(db.get(ownerKey(subject))).toMatchObject({ userId })
   })
 
+  it('writes the EMAIL# lookup item with the profile, normalised, and none without an email', async () => {
+    const userId = await identities.resolveUserId({
+      issuer: ISSUER,
+      subject: randomUUID(),
+      email: '  Ana@Example.COM ',
+    })
+    expect(db.get({ pk: 'EMAIL#ana@example.com', sk: tableKeys.userPk(userId) })).toMatchObject({ userId })
+
+    await identities.resolveUserId({ issuer: ISSUER, subject: randomUUID() })
+    await identities.resolveUserId({ issuer: ISSUER, subject: randomUUID(), email: '   ' })
+    expect(db.all().filter((i) => i.pk.startsWith('EMAIL#'))).toHaveLength(1)
+  })
+
+  it('keeps one lookup item per user when two users share an email', async () => {
+    const first = await identities.resolveUserId({ issuer: ISSUER, subject: randomUUID(), email: 'a@example.com' })
+    const second = await identities.resolveUserId({ issuer: ISSUER, subject: randomUUID(), email: 'A@example.com' })
+    const found = db.all().filter((i) => i.pk === 'EMAIL#a@example.com')
+    expect(found.map((i) => i.sk).sort()).toEqual([tableKeys.userPk(first), tableKeys.userPk(second)].sort())
+  })
+
   it('reads an existing identity with one strongly consistent GetItem on the owner key', async () => {
     const subject = randomUUID()
     const userId = await identities.resolveUserId({ issuer: ISSUER, subject })

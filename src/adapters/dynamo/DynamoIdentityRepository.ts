@@ -5,7 +5,7 @@
  * The first sign-in writes it in one transaction with the user's profile and identity items, on
  * the condition that it does not exist yet. Of two concurrent first sign-ins only one transaction
  * succeeds; the other is cancelled as a whole (so its profile is never written) and reads the
- * winner's userId. Lookups are a strongly consistent GetItem on that key: one read, never stale.
+ * winner's userId. A user with an email also gets its EMAIL# lookup item in that transaction. Lookups are a strongly consistent GetItem on that key: one read, never stale.
  */
 
 import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
@@ -86,6 +86,9 @@ export class DynamoIdentityRepository implements IdentityRepository {
       subject,
     }
 
+    // The email lookup item goes in the same transaction, so it exists exactly when the profile does.
+    const lookupKey = tableKeys.emailLookupKey(userItem.email, userId)
+
     const ownerItem: IdentityOwnerItem = { ...this.ownerKey(issuer, subject), userId }
 
     try {
@@ -95,6 +98,7 @@ export class DynamoIdentityRepository implements IdentityRepository {
             { Put: { TableName: this.tableName, Item: ownerItem, ConditionExpression: 'attribute_not_exists(pk)' } },
             { Put: { TableName: this.tableName, Item: userItem } },
             { Put: { TableName: this.tableName, Item: identityItem } },
+            ...(lookupKey ? [{ Put: { TableName: this.tableName, Item: { ...lookupKey, userId } } }] : []),
           ],
         }),
       )

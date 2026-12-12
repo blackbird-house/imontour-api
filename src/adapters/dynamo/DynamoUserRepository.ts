@@ -95,7 +95,7 @@ export class DynamoUserRepository implements UserRepository {
 
   async remove(userId: string): Promise<Identity[] | null> {
     // 1. Query all items for this user.
-    const allItems: { pk: string; sk: string; issuer?: string; subject?: string }[] = []
+    const allItems: { pk: string; sk: string; issuer?: string; subject?: string; email?: string | null }[] = []
     let lastKey: Record<string, unknown> | undefined
     do {
       const result = await this.db.send(
@@ -103,7 +103,7 @@ export class DynamoUserRepository implements UserRepository {
           TableName: this.tableName,
           KeyConditionExpression: 'pk = :pk',
           ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
-          ProjectionExpression: 'pk, sk, issuer, subject',
+          ProjectionExpression: 'pk, sk, issuer, subject, email',
           ExclusiveStartKey: lastKey,
         }),
       )
@@ -138,8 +138,17 @@ export class DynamoUserRepository implements UserRepository {
     //      this user and a retry still finds the identities, so a retry finishes the job.
     const isLast = (i: { sk: string }) => i.sk === tableKeys.profileSk() || i.sk.startsWith('IDENTITY#')
     const others = allItems.filter((i) => !isLast(i))
-    // The push tick's reschedule mark for this user goes with them (it lives outside the partition).
-    const last = [...allItems.filter(isLast), ...identityOwners, { pk: RESCHEDULE_PK, sk: tableKeys.userPk(userId) }]
+    // The EMAIL# lookup item goes with the profile, so it never outlives it (a retry reads the email
+    // from the profile, which is still there until this transaction commits). The push tick's
+    // reschedule mark for this user goes too (it lives outside the partition).
+    const profile = allItems.find((i) => i.sk === tableKeys.profileSk())
+    const emailLookup = tableKeys.emailLookupKey(profile?.email, userId)
+    const last = [
+      ...allItems.filter(isLast),
+      ...identityOwners,
+      ...(emailLookup ? [emailLookup] : []),
+      { pk: RESCHEDULE_PK, sk: tableKeys.userPk(userId) },
+    ]
 
     // Install owners get their own batches, finished before any device is touched: a retry derives
     // them from the DEVICE# items, so a device must not go while its owner item is still there.

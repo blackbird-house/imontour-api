@@ -1,5 +1,5 @@
 /**
- * The list cursor's encoding: a DynamoDB resume key (`{pk, sk}`) as base64url JSON.
+ * The list cursor's encoding: a DynamoDB resume key (for the trips list, the lsi1 key `{pk, sk, lsi1sk}`) as base64url JSON.
  * Only this adapter knows the shape; the application passes the cursor around as an opaque string.
  */
 

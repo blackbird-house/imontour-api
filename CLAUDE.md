@@ -19,13 +19,14 @@ Everything there applies here. This file only adds what is specific to this repo
   - `npm run format:check`
   - `npm run openapi:check`, `npm run collection:check` and `npm run legal:check`
 
-  CI runs these on every PR, and also `npm test`.
+  CI runs these on every PR, and also `npm test` (with DynamoDB Local), `sam validate --lint` and `sam build`.
 
   The gate also needs an independent review by a different agent, with nothing blocking.
 
-- **Full suite, once per epic:** `npm test` (vitest; needs no database or Docker today). From Phase 4 of the serverless migration, runs that use DynamoDB Local go under `scripts/resource-lock.sh run --owner <tag>/<id> --`. `npm run test:api` (black-box against a deployed environment) is the acceptance suite: run it only when the user asks.
+- **Full suite, once per epic:** `npm test` (vitest; the DynamoDB Local suite is skipped unless `npm run dynamo:up` is running). Runs that use DynamoDB Local go under `scripts/resource-lock.sh run --owner <tag>/<id> --` (`npm run test:local` does, owner from `DYNAMO_LOCK_OWNER`), and the full run for an epic should include it. `npm run test:api` (black-box against a deployed environment) is the acceptance suite: run it only when the user asks.
 - **Stop list additions:**
-  - anything that deploys, or that creates or changes an AWS resource: `template.yaml`, `samconfig.toml`, `bootstrap.yaml`, `infra/aws/`, the `scripts/aws-*.sh` scripts
+  - any merge into `develop`: it deploys dev (`.github/workflows/deploy.yml`), so this includes Dependabot and chore PRs that target `develop`
+  - anything that deploys, or that creates or changes an AWS resource: `template.yaml`, `samconfig.toml`, `bootstrap.yaml`, `infra/aws/`, the `scripts/aws-*.sh` scripts, `.github/workflows/deploy.yml`
   - anything that could push spend toward the $10/month cap (see below)
   - `secrets/` and SSM parameters
   - the published contract: `openapi.yaml` changes that break a client
@@ -54,9 +55,9 @@ The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and fol
 
 ## Current stage
 
-- `serverless`: phases 0–3 merged into `develop` (#47): Postgres and Vercel removed, `template.yaml` as the deployment source, the routes on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono gone, and an architecture test enforcing the layers. Indexes are decided ([ADR 0002](docs/adr/0002-dynamodb-sort-orders.md)): `serverless/8` adds `lsi1` to `template.yaml` before the first dev deploy (`serverless/6`), and `serverless/4.8` (newest-first trips) and `4.9` (the `EMAIL#` lookup item) are open again, so `serverless/4` is back in progress. DynamoDB Local (Phase 4), the dev deploy and CI deploys are next.
+- `serverless` (epic merged into `develop`, #83, 2026-12-12): Postgres, Vercel and Hono are gone; the API runs on Lambda, API Gateway HTTP API, DynamoDB (one table plus `lsi1`, [ADR 0002](docs/adr/0002-dynamodb-sort-orders.md)) and Cognito from `template.yaml`, with one composition root (`src/handlers/`), an architecture test for the layers, local development on DynamoDB Local (`npm run local`), and CI plus deploy workflows (README, "CI and deploys"). Dev is deployed. Left: `serverless/6`, deferred on the owner (the age keys and secret values, plan 5.1).
 - `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9), and session handling with the app team (10).
-- `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 are decided for AWS in `docs/push/decisions.md` (`push/6`): an EventBridge Scheduler tick every 15 minutes, a reminder ledger in the table, 90-day retention by TTL, an admin announcement route, all $0. `push/7` (the tick and ledger) is built; its `template.yaml` and `bootstrap.yaml` changes wait on the owner's deploy (bootstrap first, after checking in dev that the Free plan allows `scheduler:*`). Then `push/8`.
+- `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 are decided for AWS in `docs/push/decisions.md` (`push/6`): an EventBridge Scheduler tick every 15 minutes, a reminder ledger in the table, 90-day retention by TTL, an admin announcement route, all $0. `push/7` (the tick and ledger) is built; merged into the epic (#85); its `template.yaml` and `bootstrap.yaml` changes wait on the owner: check in dev that the Free plan allows `scheduler:*`, then redeploy `bootstrap.yaml` in each project before the epic reaches `develop` (a merge into `develop` deploys dev). Then `push/8`.
 - `chat`, `follow`: open questions answered (`docs/chat/decisions.md`, `docs/follow/decisions.md`); Every open question was settled or parked on 2026-12-12 (chat 2: `person` reports gain an optional `context` and the reasons gain `impersonation` (#65), no upload scanning at launch, evidence kept 180 days pending the lawyer, the support address parked with the domain; follow 4: invite links on the product's root domain via S3 + CloudFront, the domain itself parked). `chat/1` and `follow/1` stay in progress until the app team confirms the replies. The other tasks are rewritten for DynamoDB (single table with the `lsi1` index, S3 for media, AppSync Events for live events); the index and capacity questions are settled by ADRs 0002 and 0003; the bucket, AppSync and the other choices listed in #59 are still owner decisions.
 
 ## Documentation discovery
@@ -72,6 +73,7 @@ The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and fol
 
 ```bash
 npm run build            # type-check src, tests and scripts
+npm run dynamo:up        # DynamoDB Local (docker) + table; then `npm run local` serves the API on :3000, `npm run test:local` runs the DynamoDB Local suite
 npm run lint && npm run format:check
 npm test                 # full unit/integration suite (once per epic)
 npm run openapi:check && npm run collection:check && npm run legal:check
@@ -121,7 +123,7 @@ Agreement section 8 applies; this is how it looks here.
 
 - **API:** every path starts with `/v1`. Change the contract additively; a breaking change (as the agreement defines it) is on the stop list, needs an ADR, and ships as `/v2` beside `/v1` with `Deprecation` and `Sunset` headers on the old routes, kept until the minimum supported iOS app version no longer calls them. Open strings (`color`, `place.type`, `timing.mode`) and new response fields are additive by contract: clients ignore what they don't know.
 - **Contract version:** `info.version` in `openapi.yaml` is the `package.json` version (`src/openapi.ts` reads it), so only the release PR bumps it, never a task: an additive API change is a `feat` (minor), a breaking one is major and comes with `/v2`.
-- **Releases (release-please):** `.github/workflows/release-please.yml` runs on every push to `main` and keeps one release PR open against `main` (`chore(main): release x.y.z`). It sums up the Conventional Commits merged since the last release, takes the highest bump, and sets `package.json`, `package-lock.json`, `.release-please-manifest.json` and `CHANGELOG.md`. The owner merges it; that tags `vX.Y.Z` and creates the GitHub release, then `main` is merged back into `develop`. Claude never merges or edits it.
+- **Releases (release-please):** `.github/workflows/release-please.yml` runs on every push to `main` and keeps one release PR open against `main` (`chore(main): release x.y.z`). It sums up the Conventional Commits merged since the last release, takes the highest bump, and sets `package.json`, `package-lock.json`, `.release-please-manifest.json` and `CHANGELOG.md`. The owner merges it; that tags `vX.Y.Z`, creates the GitHub release and starts the prod deploy on the tag (`deploy.yml`, dispatched because a tag made with the workflow token triggers nothing), then `main` is merged back into `develop`. Claude never merges or edits it.
   - **The PR title decides the bump** (task PRs are squash-merged, so the title is the commit): `fix` patch, `feat` minor, `!` after the type or a `BREAKING CHANGE:` footer major (minor while below `1.0.0`, see below); `refactor`, `test`, `docs`, `chore`, `build`, `ci` release nothing and stay out of the changelog. Pick `feat` for anything a client can see or use. A one-commit PR keeps its commit title, so that commit's type counts.
   - Below `1.0.0` a breaking change bumps the minor (`bump-minor-pre-major`). `1.0.0`, or any forced version, comes from a `Release-As: x.y.z` footer, on the owner's word.
   - Config: `release-please-config.json` (changelog sections, `bootstrap-sha` at the `v0.1.0` commit) and `.release-please-manifest.json` (the current version; only release-please changes it).
