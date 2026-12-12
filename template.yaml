@@ -72,7 +72,8 @@ Globals:
     Architectures: [arm64]
     MemorySize: 256
     Timeout: 10
-    Tracing: PassThrough
+    # No Tracing setting: Lambda's default is PassThrough, and setting it makes SAM
+    # attach AWSXrayWriteOnlyAccess, which bootstrap.yaml does not allow.
     CodeUri: .
     LoggingConfig:
       LogFormat: JSON
