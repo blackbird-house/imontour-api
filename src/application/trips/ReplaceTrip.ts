@@ -2,7 +2,7 @@ import { NotFoundError } from '../../domain/shared/errors.js'
 import { RevisionRequiredError } from '../../domain/trips/errors.js'
 import { assertCurrentRevision, assertValidTripDocument, type Trip, type TripInput } from '../../domain/trips/Trip.js'
 import type { Clock } from '../ports/Clock.js'
-import type { RescheduleMarker } from '../push/ReminderLedger.js'
+import { markAfterWrite, type RescheduleMarker } from '../push/ReminderLedger.js'
 import type { TripRepository } from './TripRepository.js'
 
 export type ReplaceTripInput = {
@@ -34,7 +34,7 @@ export class ReplaceTrip {
     await this.reschedule.mark([userId])
     const trip = await this.trips.replace(userId, tripId, expectedRevision, input, this.clock.now())
     if (!trip) throw new NotFoundError()
-    await this.reschedule.mark([userId])
+    await markAfterWrite(this.reschedule, userId)
     return trip
   }
 }

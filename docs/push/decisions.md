@@ -49,12 +49,12 @@ The one thing that would cost money is outgrowing the provisioned capacity, whic
 - The schedule is SAM's `ScheduleV2` event with `PermissionsBoundary` set to the function boundary, so the role SAM creates carries it; no hand-declared role was needed. It never retries, and the function's async invocations don't either (`MaximumRetryAttempts: 0` on both): the next tick carries on, and a retry would only overlap it.
 - The pacing rates are `TickRead`/`TickWrite` in `template.yaml`'s `StageSettings` (half of each table's capacity: 2.5/2.5 in dev and staging, 7.5/7.5 in prod), passed as `TICK_READ_UNITS_PER_SECOND` and `TICK_WRITE_UNITS_PER_SECOND`. Every table call of the tick counts, the device and trip reads included.
 - No new alarm: `infra/aws/guardrails.yaml`'s `LambdaErrors` alarm is account-wide (no function dimension), so it already fires on a failed tick, and another alarm would go past the 10 free ones (prod 6, dev 2, staging 2).
-- After the independent review: delivery is at least once, collapsed (a crash or an APNs timeout after Apple accepted a message resends it after the 5-minute lease; the collapse id replaces the first on the phone). Reminders are planned from the start of the send window, so one already due is kept for the send step. One failing user or reminder no longer stops the others; the run fails afterwards so the errors alarm fires. Trip writes mark the user before and after the write. A transaction cancelled by a throttle or conflict is retried at the next tick, never taken for a lost condition.
+- After the independent review: delivery is at least once, collapsed (a crash or an APNs timeout after Apple accepted a message resends it after the 5-minute lease; the collapse id replaces the first on the phone). Reminders are planned from the start of the send window, so one already due is kept for the send step; this also means a trip added or edited so that a reminder fell due less than 3 hours ago gets it, late, where before it got none (intended: it is inside the window decision 1 allows). One failing user or reminder no longer stops the others; the run fails afterwards so the errors alarm fires. Trip writes mark the user before and after the write (the second mark is best effort, so a throttled mark never fails a stored change). A transaction cancelled by a throttle or conflict is retried at the next tick, never taken for a lost condition.
 - The order to deploy: the owner redeploys `bootstrap.yaml` in the project first, then the app stack. The Scheduler check above still comes first, in dev.
 
 None of this adds spend.
 
-## 2. The reminder ledger: exactly once, and an edit replaces
+## 2. The reminder ledger: at least once (collapsed), and an edit replaces
 
 **Decision: reminders are computed when something changes, stored as ledger rows in the user's partition, and indexed by due hour, so the tick only reads what is due.**
 
@@ -82,7 +82,7 @@ Items (single table, no secondary index; `expiresAt` is the table's existing TTL
   4. On `delivered` it marks the row `sent` and deletes the due pointer.
   5. On `token_invalid` it removes the device (as stage 1 does) and marks the row `skipped`.
   6. On `failed` it puts the row back to `pending` for the next tick, until the 3-hour window closes.
-- **"Exactly once" in practice.** A row whose lease ran out (the tick died after claiming it) is claimed again by a later tick, inside the 3-hour window. So a crash between the APNs call and marking it `sent` can lead to one resend, and the collapse id makes the phone replace the first notification rather than show two. A crash before the APNs call just sends it on the next tick. Nothing on our side can make an external HTTP call exactly once; per ledger row this gives one notification on the phone, which is what the app asked for.
+- **At least once, collapsed.** A row whose lease ran out (the tick died after claiming it) is claimed again by a later tick, inside the 3-hour window. So a crash between the APNs call and marking it `sent` can lead to one resend, and the collapse id makes the phone replace the first notification rather than show two. A crash before the APNs call just sends it on the next tick. Nothing on our side can make an external HTTP call exactly once; per ledger row this gives one notification on the phone, which is what the app asked for.
 - **What is computed** (the app's rules, unchanged):
   - **Which trips:** anchored trips with future dates, meaning destinations whose timing has a real `startDay` (not a placeholder).
   - **Trip starts:** 09:00 in the device's time zone, `tripStartLeadDays` before the first destination's start day; none when the lead is 0.

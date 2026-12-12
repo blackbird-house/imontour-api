@@ -364,6 +364,21 @@ describe('the push tick', () => {
     ).toEqual(['pending', 'sent'])
   })
 
+  it('goes on with the other reminders when a claim throws', async () => {
+    await putDevice('install-1')
+    await putDevice('install-2')
+    await putTrip({ id: 'trip-1' })
+    await tick()
+    at('2027-03-29T08:05:00Z')
+    const claim = ledger.claim.bind(ledger)
+    let calls = 0
+    ledger.claim = async (...args) => {
+      if (++calls === 1) throw new Error('throttled')
+      return claim(...args)
+    }
+    expect((await tick()).send).toMatchObject({ sent: 1, errors: 1, finished: true })
+  })
+
   it('skips when the device turned reminders off or the trip is gone, at send time', async () => {
     await putDevice('install-1')
     await putTrip({ id: 'trip-1' })

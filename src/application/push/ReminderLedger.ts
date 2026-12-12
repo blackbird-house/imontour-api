@@ -40,6 +40,18 @@ export type ClaimResult =
   | { kind: 'taken' }
 
 /** Marks a user for rescheduling. Called in the same request as the change, before it. */
+/**
+ * The second mark, after a write that already succeeded: best effort, so a throttled mark never turns a stored
+ * change into an error (the mark made before the write already covers a crash).
+ */
+export async function markAfterWrite(marker: RescheduleMarker, userId: string): Promise<void> {
+  try {
+    await marker.mark([userId])
+  } catch (err) {
+    console.warn(`reschedule mark after write failed for user ${userId}: ${(err as Error).name}`)
+  }
+}
+
 export interface RescheduleMarker {
   mark(userIds: string[]): Promise<void>
 }

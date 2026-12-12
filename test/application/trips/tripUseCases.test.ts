@@ -232,6 +232,21 @@ describe('reminder rescheduling', () => {
     ])
   })
 
+  it('answers with the written trip even when the mark after the write fails', async () => {
+    let calls = 0
+    const reschedule = {
+      mark: async () => {
+        if (++calls % 2 === 0) throw new Error('throttled')
+      },
+    }
+    const flaky = createTripUseCases({ trips: repo, clock, ids: new SequentialIds(), reschedule })
+    const trip = await flaky.createTrip.execute({ userId: USER, input: doc('A') })
+    await expect(flaky.renameTrip.execute({ userId: USER, tripId: trip.id, name: 'B' })).resolves.toMatchObject({
+      name: 'B',
+    })
+    await expect(flaky.deleteTrip.execute({ userId: USER, tripId: trip.id })).resolves.toBeUndefined()
+  })
+
   it('marks no one for a request refused before the write', async () => {
     await caught(uc.createTrip.execute({ userId: USER, input: { ...doc(), schemaVersion: 99 } }))
     await caught(uc.replaceTrip.execute({ userId: USER, tripId: 'x', expectedRevision: undefined, input: doc() }))

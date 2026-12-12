@@ -46,19 +46,21 @@ export class SendDueReminders {
     const now = this.clock.now()
     for (const pointer of await this.ledger.due(new Date(now.getTime() - SEND_WINDOW_MS), now)) {
       if (!(await this.budget.next())) return report
-      const claim = await this.ledger.claim(pointer, now, new Date(now.getTime() + CLAIM_LEASE_MS))
-      if (claim.kind === 'taken') continue
-      if (claim.kind !== 'claimed') {
-        await this.ledger.deletePointer(pointer)
-        report.stale += 1
-        continue
-      }
+      let claimed = false
       try {
+        const claim = await this.ledger.claim(pointer, now, new Date(now.getTime() + CLAIM_LEASE_MS))
+        if (claim.kind === 'taken') continue
+        if (claim.kind !== 'claimed') {
+          await this.ledger.deletePointer(pointer)
+          report.stale += 1
+          continue
+        }
+        claimed = true
         report[await this.deliver(pointer, claim.row, now)] += 1
       } catch (err) {
         console.error(`reminder ${pointer.reminderId} failed: ${(err as Error).name}: ${(err as Error).message}`)
         report.errors += 1
-        await this.ledger.release(pointer).catch(() => undefined)
+        if (claimed) await this.ledger.release(pointer).catch(() => undefined)
       }
     }
     report.finished = true

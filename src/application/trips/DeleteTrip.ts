@@ -1,5 +1,5 @@
 import { NotFoundError } from '../../domain/shared/errors.js'
-import type { RescheduleMarker } from '../push/ReminderLedger.js'
+import { markAfterWrite, type RescheduleMarker } from '../push/ReminderLedger.js'
 import type { TripRepository } from './TripRepository.js'
 
 export type DeleteTripInput = { userId: string; tripId: string }
@@ -15,6 +15,6 @@ export class DeleteTrip {
     await this.reschedule.mark([input.userId])
     const deleted = await this.trips.remove(input.userId, input.tripId)
     if (!deleted) throw new NotFoundError()
-    await this.reschedule.mark([input.userId])
+    await markAfterWrite(this.reschedule, input.userId)
   }
 }

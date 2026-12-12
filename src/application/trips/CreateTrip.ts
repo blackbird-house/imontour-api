@@ -1,7 +1,7 @@
 import { newTrip, type Trip, type TripInput } from '../../domain/trips/Trip.js'
 import type { Clock } from '../ports/Clock.js'
 import type { IdGenerator } from '../ports/IdGenerator.js'
-import type { RescheduleMarker } from '../push/ReminderLedger.js'
+import { markAfterWrite, type RescheduleMarker } from '../push/ReminderLedger.js'
 import type { TripRepository } from './TripRepository.js'
 
 export type CreateTripInput = { userId: string; input: TripInput }
@@ -22,7 +22,7 @@ export class CreateTrip {
     const trip = newTrip(input.id ?? this.ids.newId(), input, this.clock.now())
     await this.reschedule.mark([userId])
     await this.trips.create(userId, trip)
-    await this.reschedule.mark([userId])
+    await markAfterWrite(this.reschedule, userId)
     return trip
   }
 }
