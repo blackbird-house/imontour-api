@@ -39,7 +39,7 @@ import {
 } from '../../domain/push/Reminder.js'
 import type { Destination } from '../../domain/trips/Trip.js'
 import { systemClock } from '../system/systemClock.js'
-import { tableKeys, type DynamoDb } from './client.js'
+import { isExpired, tableKeys, type DynamoDb } from './client.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const HOUR_MS = 60 * 60 * 1000
@@ -175,6 +175,7 @@ export class DynamoReminderLedger implements ReminderLedger {
   }
 
   async loadUser(userId: string): Promise<UserReminderSources> {
+    const now = this.clock.now()
     const trips: ReminderTrip[] = []
     const devices: ReminderDevice[] = []
     const rows: LedgerRow[] = []
@@ -187,7 +188,7 @@ export class DynamoReminderLedger implements ReminderLedger {
           ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
           // Only what the reminder rules read: no profile, no identity, no trip names or places beyond the name.
           ProjectionExpression:
-            'sk, tripId, destinations, installId, timeZone, apnsToken, preferences, ' +
+            'sk, tripId, destinations, installId, timeZone, apnsToken, preferences, expiresAt, ' +
             'reminderId, destinationId, #kind, localDate, dueAt, locArgs, #state',
           ExpressionAttributeNames: { '#state': 'state', '#kind': 'kind' },
           ConsistentRead: true,
@@ -207,6 +208,8 @@ export class DynamoReminderLedger implements ReminderLedger {
             })),
           })
         } else if (sk.startsWith('DEVICE#')) {
+          // Past its 90-day retention: gone for us, even before TTL deletes it.
+          if (isExpired(item, now)) continue
           devices.push({
             installId: item.installId as string,
             timeZone: item.timeZone as string,

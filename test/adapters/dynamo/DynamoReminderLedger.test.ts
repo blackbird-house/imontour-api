@@ -213,6 +213,25 @@ describe('DynamoReminderLedger', () => {
   })
 })
 
+describe('DynamoReminderLedger and device retention', () => {
+  it('plans for no device past its expiresAt (decision 8)', async () => {
+    const device = (installId: string, expiresAt: number) => ({
+      pk: `USER#${USER}`,
+      sk: `DEVICE#${installId}`,
+      installId,
+      timeZone: 'Europe/London',
+      apnsToken: 'a1b2',
+      preferences: { tripReminders: true },
+      expiresAt,
+    })
+    const now = Math.floor(clock.now().getTime() / 1000)
+    fake.items.set(`USER#${USER}\u0000DEVICE#gone`, device('gone', now))
+    fake.items.set(`USER#${USER}\u0000DEVICE#live`, device('live', now + 1))
+    const { devices } = await ledger.loadUser(USER)
+    expect(devices.map((d) => d.installId)).toEqual(['live'])
+  })
+})
+
 describe('the push tick over the DynamoDB adapters', () => {
   it('schedules from a trip and device written through their repositories, then sends once', async () => {
     const devices = new DynamoDeviceRepository(fake.client, TABLE, clock)

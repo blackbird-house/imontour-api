@@ -70,3 +70,53 @@ describe('DynamoDeviceRepository reminder rescheduling', () => {
     expect(marked(db)).toEqual(['user-1'])
   })
 })
+
+describe('DynamoDeviceRepository retention (90 days by TTL)', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const epoch = (d: Date) => Math.floor(d.getTime() / 1000)
+
+  it('sets expiresAt 90 days after the upsert on the device and its owner item, and moves it on', async () => {
+    const db = new FakeDynamo()
+    const clock = new FixedClock()
+    const repo = new DynamoDeviceRepository(db.client, TABLE, clock)
+    await repo.upsert('user-1', 'install-1', input)
+    const in90 = epoch(new Date(clock.now().getTime() + 90 * DAY))
+    expect(db.get({ pk: 'USER#user-1', sk: 'DEVICE#install-1' })!.expiresAt).toBe(in90)
+    expect(db.get({ pk: 'INSTALL#install-1', sk: 'OWNER' })!.expiresAt).toBe(in90)
+
+    clock.advance(10 * DAY)
+    await repo.upsert('user-1', 'install-1', input)
+    expect(db.get({ pk: 'USER#user-1', sk: 'DEVICE#install-1' })!.expiresAt).toBe(in90 + 10 * 24 * 60 * 60)
+    expect(db.get({ pk: 'INSTALL#install-1', sk: 'OWNER' })!.expiresAt).toBe(in90 + 10 * 24 * 60 * 60)
+  })
+
+  it('hides a device one second past expiresAt, before TTL has deleted it', async () => {
+    const db = new FakeDynamo()
+    const clock = new FixedClock()
+    const repo = new DynamoDeviceRepository(db.client, TABLE, clock)
+    await repo.upsert('user-1', 'install-1', input)
+    clock.advance(90 * DAY - 1000)
+    expect(await repo.get('user-1', 'install-1')).not.toBeNull()
+    clock.advance(2000)
+    expect(await repo.get('user-1', 'install-1')).toBeNull()
+    expect(await repo.getPushTarget('user-1', 'install-1')).toBeNull()
+    expect(db.get({ pk: 'USER#user-1', sk: 'DEVICE#install-1' })).toBeDefined()
+  })
+
+  it('does not count expired devices toward the cap, and a returning install starts afresh', async () => {
+    const db = new FakeDynamo()
+    const clock = new FixedClock()
+    const repo = new DynamoDeviceRepository(db.client, TABLE, clock)
+    // The expired ones claim a later lastActiveAt, so if they still counted the cap would drop the live ones.
+    for (let i = 0; i < 20; i++) {
+      await repo.upsert('user-1', `old-${i}`, { ...input, lastActiveAt: '2030-01-01T00:00:00Z' })
+    }
+    clock.advance(91 * DAY)
+    for (let i = 0; i < 19; i++) await repo.upsert('user-1', `new-${i}`, input)
+    // 19 live devices: the 20th live one fits without dropping any of them.
+    const back = await repo.upsert('user-1', 'old-0', input)
+    expect(back.createdAt).toBe(clock.now().toISOString())
+    for (let i = 0; i < 19; i++) expect(await repo.get('user-1', `new-${i}`)).not.toBeNull()
+    expect(await repo.get('user-1', 'old-0')).not.toBeNull()
+  })
+})
