@@ -1,9 +1,12 @@
+# Checks every PR and every push to main. Pushes to develop and staging run the same jobs
+# through deploy.yml, which deploys only when they pass. No AWS credentials here.
 name: CI
 
 on:
   pull_request:
   push:
-    branches: [main, develop, staging]
+    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -25,7 +28,28 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run build
+      # DynamoDB Local, so the adapter suites run here instead of being skipped.
+      - run: docker compose up -d --wait
       - run: npm test
       - run: npm run openapi:check
       - run: npm run collection:check
       - run: npm run legal:check
+
+  sam:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
+        with:
+          use-installer: true
+          version: 1.174.1
+      - run: sam validate --lint
+      - run: sam validate --lint --template bootstrap.yaml
+      # BuildMethod esbuild takes esbuild from PATH.
+      - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: sam build

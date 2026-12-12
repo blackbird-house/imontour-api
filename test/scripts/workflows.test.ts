@@ -1,0 +1,137 @@
+/**
+ * The GitHub workflows must agree with the rest of the repo: the deploy roles in `bootstrap.yaml`
+ * trust only the triggers `scripts/aws-bootstrap.sh` gives them, in the accounts `samconfig.toml`
+ * names. A drift here only shows up as a failed (or wrong) deploy, so it is checked without one.
+ */
+
+import { readdirSync, readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+
+interface Step {
+  id?: string
+  uses?: string
+  run?: string
+  if?: string
+  with?: Record<string, unknown>
+}
+interface Job {
+  uses?: string
+  needs?: string | string[]
+  permissions?: Record<string, string>
+  steps?: Step[]
+}
+interface Workflow {
+  on: Record<string, { branches?: string[]; tags?: string[] } | null>
+  permissions?: Record<string, string>
+  jobs: Record<string, Job>
+}
+
+const dir = '.github/workflows'
+const workflows = new Map(
+  readdirSync(dir).map((file) => [file, parse(readFileSync(`${dir}/${file}`, 'utf8')) as Workflow]),
+)
+const workflow = (file: string): Workflow => {
+  const found = workflows.get(file)
+  if (!found) throw new Error(`no ${dir}/${file}`)
+  return found
+}
+const steps = (file: string): Step[] => Object.values(workflow(file).jobs).flatMap((job) => job.steps ?? [])
+const scripts = (file: string): string =>
+  steps(file)
+    .map((step) => step.run ?? '')
+    .join('\n')
+
+const samconfig = readFileSync('samconfig.toml', 'utf8')
+const account = (env: string): string => {
+  const match = samconfig.match(new RegExp(`\\[${env}\\.deploy\\.parameters\\][^[]*?arn:aws:iam::(\\d{12}):role/`))
+  if (!match?.[1]) throw new Error(`no role_arn for ${env} in samconfig.toml`)
+  return match[1]
+}
+
+describe('every workflow', () => {
+  it('pins each third-party action to a commit SHA', () => {
+    const uses = [...workflows.keys()].flatMap((file) =>
+      Object.values(workflow(file).jobs).flatMap((job) => [job.uses, ...(job.steps ?? []).map((step) => step.uses)]),
+    )
+    const unpinned = uses.filter((use) => use && !use.startsWith('./') && !/@[0-9a-f]{40}$/.test(use))
+    expect(unpinned).toEqual([])
+  })
+
+  it('uses no long-lived AWS keys', () => {
+    for (const file of workflows.keys()) {
+      expect(readFileSync(`${dir}/${file}`, 'utf8')).not.toMatch(/aws-access-key-id|AWS_SECRET_ACCESS_KEY/)
+    }
+  })
+})
+
+describe('ci.yml', () => {
+  it('runs on every pull request, and can be called by the deploy', () => {
+    expect(Object.keys(workflow('ci.yml').on)).toEqual(expect.arrayContaining(['pull_request', 'workflow_call']))
+  })
+
+  it('runs the gate checks, the tests and the SAM checks', () => {
+    for (const command of [
+      'npm run format:check',
+      'npm run lint',
+      'npm run build',
+      'npm test',
+      'npm run openapi:check',
+      'npm run collection:check',
+      'npm run legal:check',
+      'sam validate --lint',
+      'sam build',
+    ]) {
+      expect(scripts('ci.yml')).toContain(command)
+    }
+  })
+
+  it('never gets an AWS identity', () => {
+    expect(readFileSync(`${dir}/ci.yml`, 'utf8')).not.toContain('id-token')
+  })
+})
+
+describe('deploy.yml', () => {
+  it('is triggered by exactly the refs the deploy roles trust', () => {
+    expect(workflow('deploy.yml').on['push']).toEqual({ branches: ['develop', 'staging'], tags: ['v*'] })
+    const bootstrap = readFileSync('scripts/aws-bootstrap.sh', 'utf8')
+    expect(bootstrap).toContain('dev)     subjects="repo:$repo:ref:refs/heads/develop"')
+    expect(bootstrap).toContain('staging) subjects="repo:$repo:ref:refs/heads/staging"')
+    expect(bootstrap).toContain('prod)    subjects="repo:$repo:ref:refs/tags/v*"')
+  })
+
+  it.each([
+    ['refs/heads/develop', 'dev'],
+    ['refs/heads/staging', 'staging'],
+    ['refs/tags/v*', 'prod'],
+  ])('deploys %s to %s, in the account samconfig.toml names', (ref, env) => {
+    expect(scripts('deploy.yml')).toContain(`${ref}) env=${env} account=${account(env)} ;;`)
+  })
+
+  it('deploys only after the checks, without GitHub environments (the role trusts the ref)', () => {
+    const jobs = workflow('deploy.yml').jobs
+    expect(jobs['checks']?.uses).toBe('./.github/workflows/ci.yml')
+    expect(jobs['deploy']?.needs).toBe('checks')
+    expect(jobs['deploy']).not.toHaveProperty('environment')
+    expect(jobs['deploy']?.permissions).toEqual({ contents: 'read', 'id-token': 'write' })
+  })
+
+  it('builds before it gets AWS credentials', () => {
+    const all = steps('deploy.yml')
+    const build = all.findIndex((step) => step.run?.includes('sam build'))
+    const credentials = all.findIndex((step) => step.uses?.startsWith('aws-actions/configure-aws-credentials@'))
+    expect(build).toBeGreaterThan(-1)
+    expect(credentials).toBeGreaterThan(build)
+  })
+})
+
+describe('release-please.yml', () => {
+  it('starts the prod deploy on the new tag, since a tag made with the workflow token triggers nothing', () => {
+    expect(workflow('deploy.yml').on).toHaveProperty('workflow_dispatch')
+    const release = workflow('release-please.yml')
+    expect(release.permissions?.['actions']).toBe('write')
+    const dispatch = steps('release-please.yml').find((step) => step.run?.includes('gh workflow run deploy.yml'))
+    expect(dispatch?.if).toContain('release_created')
+    expect(dispatch?.run).toContain('--ref "$TAG"')
+  })
+})
