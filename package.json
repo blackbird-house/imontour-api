@@ -19,6 +19,7 @@
     "collection:check": "tsx scripts/generate-collection.ts --check",
     "legal": "tsx scripts/build-legal.ts",
     "legal:check": "tsx scripts/build-legal.ts --check",
+    "pr:progress": "tsx scripts/pr-progress.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
