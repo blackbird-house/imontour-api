@@ -109,10 +109,10 @@ Per the working agreement, with the overrides above. Commit scopes are module na
 Agreement section 8 applies; this is how it looks here.
 
 - **API:** every path starts with `/v1`. Change the contract additively; a breaking change (as the agreement defines it) is on the stop list, needs an ADR, and ships as `/v2` beside `/v1` with `Deprecation` and `Sunset` headers on the old routes, kept until the minimum supported iOS app version no longer calls them. Open strings (`color`, `place.type`, `timing.mode`) and new response fields are additive by contract: clients ignore what they don't know.
-- **Contract version:** `info.version` in `openapi.yaml` is the `package.json` version (`src/openapi.ts` reads it), so it moves with the release semver and is never bumped in a task: an additive API change is a `feat` (minor), a breaking one is major and comes with `/v2`.
+- **Contract version:** `info.version` in `openapi.yaml` is the `package.json` version (`src/openapi.ts` reads it), so it is bumped at release with the release semver, never in a task: an additive API change is a `feat` (minor), a breaking one is major and comes with `/v2`.
 - **Trip documents:** `schemaVersion` (an integer, only `1` today) versions the stored and wire trip format, apart from the path version.
 - **Dependencies:** exact versions in `package.json` (`.npmrc` has `save-exact=true`), `package-lock.json` committed, CI runs `npm ci`. `.nvmrc` holds the exact Node version and CI reads it; it stays on the Lambda `nodejs22.x` major. npm is pinned in `packageManager`. Actions in `.github/workflows/` are pinned by commit SHA with the tag in a comment.
-- **Updates:** Dependabot (`.github/dependabot.yml`) opens weekly PRs into `develop` for npm and GitHub Actions: minor and patch grouped, majors alone. They are chores through the merge gate. A Node major or Lambda runtime change is a task of its own and touches `template.yaml`, so it is on the stop list.
+- **Updates:** Dependabot (`.github/dependabot.yml`) opens weekly PRs into `develop` for npm and GitHub Actions: minor and patch grouped, majors alone. They are chores through the merge gate; their `dependabot/...` branch names are an accepted exception to `<type>/<task-id>-<slug>`. Security updates ignore `target-branch` and open against `main`: retarget each to `develop` (`gh pr edit <n> --base develop`) before anything else, never merge one into `main`. A Node major or Lambda runtime change is a task of its own and touches `template.yaml`, so it is on the stop list.
 
 ## AWS: $10/month spend cap
 

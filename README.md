@@ -471,6 +471,6 @@ Nobody commits or pushes directly on `develop`, `staging`, `main` or an `epic/*`
 
 - **API:** paths start with `/v1`; changes are additive, and a breaking change ships as `/v2` beside `/v1` with `Deprecation` and `Sunset` headers on the old routes. `info.version` in `openapi.yaml` is the `package.json` version, bumped at release (an API addition is a minor release). Trip documents carry their own `schemaVersion`.
 - **Dependencies** are pinned to exact versions (`.npmrc` has `save-exact=true`) with `package-lock.json` committed; install with `npm ci`. Node is pinned in `.nvmrc`, npm in `packageManager`, and GitHub Actions by commit SHA.
-- **Dependabot** (`.github/dependabot.yml`) opens update PRs into `develop` every week, for npm and GitHub Actions: minor and patch updates grouped in one PR, each major update in its own. They go through the same merge gate as any chore.
+- **Dependabot** (`.github/dependabot.yml`) opens update PRs into `develop` every week, for npm and GitHub Actions: minor and patch updates grouped in one PR, each major update in its own. They go through the same merge gate as any chore. Security updates open against `main` (Dependabot ignores `target-branch` for them) and are retargeted to `develop`.
 
 CI (`.github/workflows/ci.yml`) runs lint, format check, type-check, tests, and the OpenAPI, collection and legal-page checks on every pull request and on pushes to `develop`, `staging` and `main`. Nothing deploys today (Vercel is retired); deploys from GitHub Actions come in Phase 6 of the serverless migration.
