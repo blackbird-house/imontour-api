@@ -17,6 +17,7 @@ interface Step {
 }
 interface Job {
   uses?: string
+  if?: string
   needs?: string | string[]
   permissions?: Record<string, string>
   steps?: Step[]
@@ -95,6 +96,9 @@ describe('deploy.yml', () => {
   it('is triggered by exactly the refs the deploy roles trust', () => {
     expect(workflow('deploy.yml').on['push']).toEqual({ branches: ['develop', 'staging'], tags: ['v*'] })
     const bootstrap = readFileSync('scripts/aws-bootstrap.sh', 'utf8')
+    // GitHub sends immutable subjects for this repo (owner and repo ids in the name):
+    // gh api repos/blackbird-house/imontour-api/actions/oidc/customization/sub
+    expect(bootstrap).toContain('repo="blackbird-house@168590626/imontour-api@1426717608"')
     expect(bootstrap).toContain('dev)     subjects="repo:$repo:ref:refs/heads/develop"')
     expect(bootstrap).toContain('staging) subjects="repo:$repo:ref:refs/heads/staging"')
     expect(bootstrap).toContain('prod)    subjects="repo:$repo:ref:refs/tags/v*"')
@@ -117,6 +121,11 @@ describe('deploy.yml', () => {
     expect(jobs['deploy']?.permissions).toEqual({ contents: 'read', 'id-token': 'write' })
   })
 
+  it('does nothing at all on a ref that does not deploy', () => {
+    const condition = workflow('deploy.yml').jobs['checks']?.if
+    for (const ref of ['refs/heads/develop', 'refs/heads/staging', 'refs/tags/v']) expect(condition).toContain(ref)
+  })
+
   it('never runs anything from npm in a job that can get AWS credentials', () => {
     const jobs = workflow('deploy.yml').jobs
     expect(jobs['build']?.permissions?.['id-token']).toBeUndefined()
@@ -129,10 +138,16 @@ describe('deploy.yml', () => {
 describe('release-please.yml', () => {
   it('starts the prod deploy on the new tag, since a tag made with the workflow token triggers nothing', () => {
     expect(workflow('deploy.yml').on).toHaveProperty('workflow_dispatch')
-    const release = workflow('release-please.yml')
-    expect(release.permissions?.['actions']).toBe('write')
     const dispatch = steps('release-please.yml').find((step) => step.run?.includes('gh workflow run deploy.yml'))
-    expect(dispatch?.if).toContain('release_created')
     expect(dispatch?.run).toContain('--ref "$TAG"')
+    expect(workflow('release-please.yml').jobs['deploy']?.if).toContain('release_created')
+  })
+
+  it('never gives the third-party action a token that can start a workflow', () => {
+    const release = workflow('release-please.yml')
+    expect(release.permissions).toEqual({})
+    expect(release.jobs['release-please']?.permissions).toEqual({ contents: 'write', 'pull-requests': 'write' })
+    expect(release.jobs['deploy']?.permissions).toEqual({ actions: 'write' })
+    expect((release.jobs['deploy']?.steps ?? []).map((step) => step.uses).filter(Boolean)).toEqual([])
   })
 })

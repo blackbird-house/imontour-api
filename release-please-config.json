@@ -9,6 +9,7 @@
       "release-type": "node",
       "package-name": "imontour-api",
       "changelog-path": "CHANGELOG.md",
+      "extra-files": [{ "type": "generic", "path": "openapi.yaml" }],
       "changelog-sections": [
         {
           "type": "feat",

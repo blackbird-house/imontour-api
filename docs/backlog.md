@@ -63,11 +63,11 @@ Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (Dyna
 
 | # | Item | Notes |
 |---|---|---|
-| 35 | **Sign in with Apple as a Cognito identity provider** | Not needed by the native sign-in (built). Only if a web or hosted-UI sign-in is wanted. |
-| 36 | **Prod in a second Region** | Not possible on this AWS experience: all projects share eu-north-1. Revisit only if the accounts move. |
-| 37 | **API Gateway URLs in the Bruno environments** | `src/bruno.ts` still points `dev` at the retired Vercel URL. After the first deploys. |
-| 38 | **Lint `infra/aws/guardrails.yaml` in CI** | `sam validate --lint` fails on its W1030 warnings (`TableName`); give the parameter a `MinLength` or default, then add it to `ci.yml`. |
-| 39 | **Pin the DynamoDB Local image** | `docker-compose.yml` uses `:latest`, and CI now runs it. |
+| 40 | **Sign in with Apple as a Cognito identity provider** | Not needed by the native sign-in (built). Only if a web or hosted-UI sign-in is wanted. |
+| 41 | **Prod in a second Region** | Not possible on this AWS experience: all projects share eu-north-1. Revisit only if the accounts move. |
+| 42 | **API Gateway URLs in the Bruno environments** | `src/bruno.ts` still points `dev` at the retired Vercel URL. After the first deploys. |
+| 43 | **Lint `infra/aws/guardrails.yaml` in CI** | `sam validate --lint` fails on its W1030 warnings (`TableName`); give the parameter a `MinLength` or default, then add it to `ci.yml`. |
+| 44 | **Pin the DynamoDB Local image** | `docker-compose.yml` uses `:latest`, and CI now runs it. |
 
 ## Things we decided not to do, and why
 

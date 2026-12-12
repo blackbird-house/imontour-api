@@ -7,11 +7,8 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: write
-  pull-requests: write
-  # To start deploy.yml on the new tag.
-  actions: write
+# Each job gets only what it needs: the third-party action below can never start a workflow.
+permissions: {}
 
 concurrency:
   group: release-please
@@ -20,6 +17,12 @@ concurrency:
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         id: release
@@ -27,11 +30,18 @@ jobs:
           target-branch: main
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-      # A tag made with the workflow token triggers no `push` workflow, but it may dispatch one.
-      # Run on the tag itself: the prod deploy role trusts only v* tags.
+
+  # A tag made with the workflow token triggers no `push` workflow, but it may dispatch one.
+  # Run on the tag itself: the prod deploy role trusts only v* tags.
+  deploy:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
       - name: Deploy the release to prod
-        if: steps.release.outputs.release_created == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
         run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"

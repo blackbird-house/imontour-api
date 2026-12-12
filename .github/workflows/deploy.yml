@@ -26,6 +26,8 @@ concurrency:
 
 jobs:
   checks:
+    # The button can be run on any branch; only these refs deploy (the other jobs need this one).
+    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/ci.yml
 
   # Runs npm and every dependency, so it gets no id-token: nothing here can reach AWS.

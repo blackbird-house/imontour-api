@@ -33,5 +33,7 @@ export function buildOpenApiDocument(): object {
  * (shared objects are written out in full so every generator reads them), generation key order.
  */
 export function formatOpenApiDocument(doc: object): string {
-  return stringify(doc, { indent: 2, lineWidth: 0, aliasDuplicateObjects: false })
+  const yaml = stringify(doc, { indent: 2, lineWidth: 0, aliasDuplicateObjects: false })
+  // The marker lets release-please bump `info.version` here together with package.json.
+  return yaml.replace(/^ {2}version: \S+$/m, '$& # x-release-please-version')
 }
