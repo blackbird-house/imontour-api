@@ -180,9 +180,10 @@ address given to the script.
    No keys stored anywhere; `aws login` sessions last 12 hours and renew for 90
    days.
 
-### Phase 5: CI deploys (decide later, before release)
+### Phase 5: CI deploys
 GitHub OIDC works (see section 1), so CI deploys use `bootstrap.yaml` as
 designed, one OIDC provider and deploy role per project. No keys anywhere.
+The workflow is `.github/workflows/deploy.yml`; see the README, "CI and deploys".
 
 ### Phase 6: Before the Free plan ends (you + me, May 2027)
 - Upgrade to Paid, set a spend limit per project (minimum $20, it pauses the

@@ -1,0 +1,104 @@
+# Deploys the app stack with SAM, after the CI checks pass:
+#   develop -> dev, staging -> staging, a v* tag -> prod.
+# GitHub signs in with OIDC: each AWS project's deploy role (bootstrap.yaml) trusts only its own
+# ref, so there are no stored keys. Do not add `environment:` to the deploy job: it changes the
+# OIDC subject and the role would refuse it.
+# Settings (stack, bucket, execution role, parameters) come from samconfig.toml, as they do
+# locally. Secrets are not deployed from here: scripts/aws-secrets.sh, run by the owner.
+name: deploy
+
+on:
+  push:
+    branches: [develop, staging]
+    tags: ['v*']
+  # release-please.yml starts the prod deploy this way (on the new tag). Also a redeploy button:
+  # run it on develop, staging or a v* tag.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time per environment, so an older build can never deploy after a newer one.
+# A running deploy is never cancelled.
+concurrency:
+  group: deploy-${{ github.ref_type == 'tag' && 'prod' || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    # The button can be run on any branch; only these refs deploy (the other jobs need this one).
+    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+
+  # Runs npm and every dependency, so it gets no id-token: nothing here can reach AWS.
+  build:
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      # Catches a tag made on the wrong commit. It is not a security gate: a tag carries its own
+      # copy of this file. Restrict who can push v* tags with a GitHub ruleset.
+      - name: A prod tag must be on main
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
+        with:
+          use-installer: true
+          version: 1.174.1
+      # BuildMethod esbuild takes esbuild from PATH.
+      - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: sam build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sam-build
+          path: .aws-sam
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Pick the environment from the ref
+        id: target
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/develop) env=dev account=534918083922 ;;
+            refs/heads/staging) env=staging account=201333676512 ;;
+            refs/tags/v*) env=prod account=482089531118 ;;
+            *) echo "nothing deploys from $GITHUB_REF" >&2; exit 1 ;;
+          esac
+          echo "env=$env" >> "$GITHUB_OUTPUT"
+          echo "role=arn:aws:iam::$account:role/imontour-github-deploy" >> "$GITHUB_OUTPUT"
+      # For samconfig.toml.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sam-build
+          path: .aws-sam
+      - uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
+        with:
+          use-installer: true
+          version: 1.174.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ steps.target.outputs.role }}
+          aws-region: eu-north-1
+          # The profile name samconfig.toml uses locally, so it needs no CI override.
+          aws-profile: imontour-${{ steps.target.outputs.env }}
+      - name: Deploy
+        env:
+          TARGET: ${{ steps.target.outputs.env }}
+        # There is nobody to confirm a change set here: the merge (or release) was the approval.
+        run: sam deploy --config-env "$TARGET" --no-confirm-changeset

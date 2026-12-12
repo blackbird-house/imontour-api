@@ -7,3 +7,6 @@ public
 docs
 README.md
 bruno
+# Written by release-please, in its own style.
+CHANGELOG.md
+.release-please-manifest.json

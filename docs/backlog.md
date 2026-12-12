@@ -2,7 +2,7 @@
 
 What is left after the first deployed version, written down on 2026-10-23 so we can go through it together. Nothing here blocks local work. "Why it matters" is the reason to do it; "When" says what it waits for.
 
-Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (DynamoDB, Cognito, Lambda) per the [serverless migration plan](superpowers/plans/2026-12-11-serverless-sam-migration.md). Vercel deploys are stopped and Supabase is no longer used by the code; nothing is deployed on AWS yet. Rows below that were about Vercel are revisited in Phase 6 of the plan. See [README](../README.md) for how it runs.
+Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (DynamoDB, Cognito, Lambda) per the [serverless migration plan](superpowers/plans/2026-12-11-serverless-sam-migration.md). Vercel deploys are stopped and Supabase is no longer used by the code; dev is deployed (2026-12-12) and CI and deploy workflows exist (README, "CI and deploys"). Rows below that were written for Vercel or Supabase are superseded by the AWS stack. See [README](../README.md) for how it runs.
 
 ## 1. Before real users (decide early, costly to change later)
 
@@ -58,6 +58,16 @@ Status of the API today (2026-12-11): moving from Vercel + Supabase to AWS (Dyna
 | 31 | **Agree the `503` handling with the app team** | Proposed in the README "Session" rules (2026-12-11): retry 503 and other 5xx with backoff, sign out only when a refresh is refused after a 401. Left: the app team confirms, and we check what API Gateway's JWT authorizer answers when Cognito's keys are unreachable (Phase 5). |
 | 32 | **Link an Apple and a Google account of the same person** | Decided 2026-12-11: not in v1. Signing in with the other provider creates a separate account. Options when it matters: automatic by verified email (fails with Hide My Email) or an explicit "connect Google" in settings (needs an endpoint and a merge rule). |
 | 33 | **Sessions that slide with activity** | Decided 2026-12-11: v1 keeps a fixed 30-day refresh token, so users tap Apple or Google again 30 days after sign-in. A session that ends only after inactivity needs Cognito refresh token rotation (check that the Lite plan includes it; the app refreshes with `GetTokensFromRefreshToken` instead of `REFRESH_TOKEN_AUTH`). |
+
+## 5. After the move to AWS
+
+| # | Item | Notes |
+|---|---|---|
+| 40 | **Sign in with Apple as a Cognito identity provider** | Not needed by the native sign-in (built). Only if a web or hosted-UI sign-in is wanted. |
+| 41 | **Prod in a second Region** | Not possible on this AWS experience: all projects share eu-north-1. Revisit only if the accounts move. |
+| 42 | **API Gateway URLs in the Bruno environments** | `src/bruno.ts` still points `dev` at the retired Vercel URL. After the first deploys. |
+| 43 | **Lint `infra/aws/guardrails.yaml` in CI** | `sam validate --lint` fails on its W1030 warnings (`TableName`); give the parameter a `MinLength` or default, then add it to `ci.yml`. |
+| 44 | **Pin the DynamoDB Local image** | `docker-compose.yml` uses `:latest`, and CI now runs it. |
 
 ## Things we decided not to do, and why
 
