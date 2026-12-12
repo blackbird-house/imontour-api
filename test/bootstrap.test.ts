@@ -32,4 +32,12 @@ describe('bootstrap.yaml: CloudFormation execution role', () => {
       Resource: { Sub: 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31' },
     })
   })
+
+  // The stack tags (samconfig `tags`) reach the API stage; API Gateway authorizes tagging
+  // as apigateway:TagResource (the second dev deploy failed on the default stage without it).
+  it('may tag and untag the HTTP API and its stages', () => {
+    const apis = statements.find((s) => s.Sid === 'HttpApis')!
+    expect(apis.Action).toEqual(expect.arrayContaining(['apigateway:TagResource', 'apigateway:UntagResource']))
+    expect(apis.Resource).toContainEqual({ Sub: 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*' })
+  })
 })
