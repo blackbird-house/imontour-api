@@ -42,6 +42,7 @@ export const announcementRequest = z
       .optional(),
     locales: z.array(locale).min(1).max(50).optional(),
     sendAt: z.iso.datetime({ offset: true }).optional(),
-    dryRun: z.boolean().default(false),
+    // Required: a forgotten field must not mean "send to everyone".
+    dryRun: z.boolean(),
   })
   .transform(({ sendAt, ...rest }) => ({ ...rest, ...(sendAt === undefined ? {} : { sendAt: new Date(sendAt) }) }))

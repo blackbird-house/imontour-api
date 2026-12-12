@@ -125,7 +125,7 @@ describe('POST /v1/admin/export', () => {
 })
 
 describe('POST /v1/admin/announcements', () => {
-  const body = { title: { en: 'News' }, body: { en: 'Something new' } }
+  const body = { title: { en: 'News' }, body: { en: 'Something new' }, dryRun: false }
 
   function announce(json: unknown, options: { key?: string | null; adminApiKey?: string | null } = {}) {
     const t = createMemoryHandlers({
@@ -174,7 +174,8 @@ describe('POST /v1/admin/announcements', () => {
 
   it.each([
     ['no English title', { title: { pt: 'Novidades' }, body: { en: 'x' } }],
-    ['no body', { title: { en: 'x' } }],
+    ['no body', { title: { en: 'x' }, dryRun: false }],
+    ['no dryRun, which must never default to sending', { title: { en: 'x' }, body: { en: 'x' } }],
     ['an empty text', { title: { en: ' ' }, body: { en: 'x' } }],
     ['a title over 100 characters', { title: { en: 'x'.repeat(101) }, body: { en: 'x' } }],
     ['a body over 500 characters', { title: { en: 'x' }, body: { en: 'x'.repeat(501) } }],

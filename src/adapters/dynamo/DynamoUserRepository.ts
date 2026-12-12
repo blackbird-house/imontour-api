@@ -182,7 +182,13 @@ export class DynamoUserRepository implements UserRepository {
     // 3. Sweep: the push tick may have added a reminder row after step 1 read the partition. It can't
     //    add one now that the profile is gone (DynamoReminderLedger.add checks it), so whatever is
     //    left was written before, and this removes it. If this fails, those rows still expire by TTL.
-    const leftovers = await this.partitionKeys(userId)
+    // A device registered in that window also has its owner and audience items outside the partition.
+    const left = await this.partitionKeys(userId)
+    const lateInstalls = left.filter((i) => i.sk.startsWith('DEVICE#')).map((i) => i.sk.slice('DEVICE#'.length))
+    const leftovers = [
+      ...lateInstalls.flatMap((id) => [{ pk: tableKeys.installPk(id), sk: tableKeys.ownerSk() }, audienceKey(id)]),
+      ...left,
+    ]
     for (let i = 0; i < leftovers.length; i += 25) {
       await this.batchDelete(
         leftovers.slice(i, i + 25).map((item) => ({ DeleteRequest: { Key: marshall(item) } })),

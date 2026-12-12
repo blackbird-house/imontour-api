@@ -46,7 +46,13 @@ const sentKey = (announcementId: string, installId: string) => ({
 
 const isConditionFailed = (err: unknown) => (err as { name?: string }).name === 'ConditionalCheckFailedException'
 
-type AnnouncementItem = Omit<Announcement, 'sendAt'> & { sendAt: string; afterInstallId?: string; expiresAt: number }
+type AnnouncementItem = Omit<Announcement, 'sendAt'> & {
+  sendAt: string
+  afterInstallId?: string
+  stuckInstallId?: string
+  stuckAttempts?: number
+  expiresAt: number
+}
 
 export class DynamoAnnouncementStore implements AnnouncementStore {
   constructor(
@@ -121,6 +127,7 @@ export class DynamoAnnouncementStore implements AnnouncementStore {
           locales: i.locales,
           sendAt: new Date(i.sendAt),
           afterInstallId: i.afterInstallId ?? null,
+          stuck: i.stuckInstallId ? { installId: i.stuckInstallId, attempts: i.stuckAttempts ?? 1 } : null,
         })
       }
       startKey = page.LastEvaluatedKey as Record<string, unknown> | undefined
@@ -129,14 +136,25 @@ export class DynamoAnnouncementStore implements AnnouncementStore {
   }
 
   async advance(announcement: Announcement, afterInstallId: string): Promise<void> {
+    await this.update(announcement, 'SET afterInstallId = :after', { ':after': afterInstallId })
+  }
+
+  async markStuck(announcement: Announcement, installId: string, attempts: number): Promise<void> {
+    await this.update(announcement, 'SET stuckInstallId = :install, stuckAttempts = :attempts', {
+      ':install': installId,
+      ':attempts': attempts,
+    })
+  }
+
+  private async update(announcement: Announcement, expression: string, values: Record<string, unknown>) {
     try {
       await this.db.send(
         new UpdateCommand({
           TableName: this.tableName,
           Key: itemKey(announcement),
-          UpdateExpression: 'SET afterInstallId = :after',
+          UpdateExpression: expression,
           ConditionExpression: 'attribute_exists(pk)',
-          ExpressionAttributeValues: { ':after': afterInstallId },
+          ExpressionAttributeValues: values,
         }),
       )
     } catch (err) {

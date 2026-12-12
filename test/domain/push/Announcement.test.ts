@@ -27,6 +27,11 @@ describe('matchesAudience', () => {
     expect(matchesAudience(member({ appVersion: 'beta' }), { minAppVersion: '1.0' })).toBe(false)
   })
 
+  it('matches a language and region filter against a tag that also names a script', () => {
+    expect(matchesAudience(member({ locale: 'zh-Hant_TW' }), { locales: ['zh-TW'] })).toBe(true)
+    expect(localizedText({ en: 'Hi', 'zh-TW': '嗨' }, 'zh-Hant-TW')).toBe('嗨')
+  })
+
   it('matches a locale filter exactly or by its shorter forms, ignoring case', () => {
     expect(matchesAudience(member(), { locales: ['pt'] })).toBe(true)
     expect(matchesAudience(member(), { locales: ['PT-br'] })).toBe(true)

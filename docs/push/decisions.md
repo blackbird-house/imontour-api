@@ -123,7 +123,8 @@ Items (single table, no secondary index; `expiresAt` is the table's existing TTL
 
 **As built in task 9 (2026-12-12):**
 
-- A device is recorded (`pk=ANNOUNCEMENTSENT#<id>`, `sk=INSTALL#<installId>`) before it is sent to, so a retried or overlapping tick never sends it twice; a tick that dies between the two loses that one device. A retryable APNs failure (no answer, 403, 429, 5xx) takes the record back and stops that announcement until the next tick; any other failure is logged and skipped.
+- A device is recorded (`pk=ANNOUNCEMENTSENT#<id>`, `sk=INSTALL#<installId>`) before it is sent to, so a retried or overlapping tick does not send it again; a tick that dies between the two loses that one device. A retryable APNs failure (no answer, 403, 429, 5xx) takes the record back and stops that announcement until the next tick, so an unanswered request can be sent twice (the collapse id replaces the first on the phone). A device that fails on three ticks is left behind and counted as a tick error, which fires the errors alarm. Any other failure is logged and skipped.
+- `dryRun` is required in the body: a forgotten field must not mean "send".
 - A sent announcement is deleted. One not finished 7 days after `sendAt` expires. `sendAt` is at most 30 days ahead.
 - The daily limit is one item (`pk=ANNOUNCEMENT_LIMIT`), written in the same transaction as the announcement, counted from when the request is accepted, not from `sendAt`.
 - The send step re-reads each device, so turning announcements off stops one already queued.

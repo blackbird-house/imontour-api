@@ -45,10 +45,14 @@ export class InvalidAnnouncementError extends DomainError {
   }
 }
 
-/** `zh_Hant-TW` → `zh-hant-tw`, `zh-hant`, `zh`. */
+/** `zh_Hant-TW` → `zh-hant-tw`, `zh-tw`, `zh-hant`, `zh`. */
 function localeForms(locale: string): string[] {
   const parts = locale.replaceAll('_', '-').toLowerCase().split('-')
-  return parts.map((_, i) => parts.slice(0, parts.length - i).join('-'))
+  const forms = parts.map((_, i) => parts.slice(0, parts.length - i).join('-'))
+  const [language, script, region] = parts
+  // A four-letter second part is a script: also try the tag without it.
+  if (script?.length === 4 && region !== undefined) forms.splice(1, 0, `${language}-${region}`)
+  return forms
 }
 
 /** The text for a device: its locale, then the locale's shorter forms, then English. */

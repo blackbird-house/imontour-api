@@ -201,6 +201,23 @@ describe('SendAnnouncements', () => {
     expect(items('ANNOUNCEMENT')).toEqual([])
   })
 
+  it('gives up on a device that fails on three ticks in a row, counts it as an error and goes on', async () => {
+    await register('a')
+    await register('b')
+    await register('c')
+    await create.execute(input())
+    const send = sender.send.bind(sender)
+    sender.send = async (target, message) => {
+      const result = await send(target, message)
+      return target.token === 'tokenb' ? { kind: 'failed', status: 403, reason: 'BadEnvironmentKeyInToken' } : result
+    }
+    await expect(tick()).resolves.toMatchObject({ sent: 1, failed: 1, errors: 0 })
+    await expect(tick()).resolves.toMatchObject({ sent: 0, failed: 1, errors: 0 })
+    await expect(tick()).resolves.toMatchObject({ sent: 1, failed: 1, errors: 1 })
+    expect(tokens()).toEqual(['tokena', 'tokenb', 'tokenb', 'tokenb', 'tokenc'])
+    expect(items('ANNOUNCEMENT')).toEqual([])
+  })
+
   it('gives up on a device APNs refuses for good and goes on', async () => {
     await register('a')
     await register('b')
@@ -274,6 +291,28 @@ describe('the announcement audience', () => {
       () => clock.now().getTime(),
     ).remove('me')
     expect(items('AUDIENCE#ANNOUNCEMENTS').map((i) => i.sk)).toEqual(['c'])
+  })
+
+  it('goes with the account even when the device is registered while the deletion runs', async () => {
+    db.items.set('USER#me\u0000PROFILE', { pk: 'USER#me', sk: 'PROFILE', userId: 'me' })
+    const send = db.send.bind(db)
+    let raced = false
+    db.send = async (command) => {
+      const out = await send(command)
+      const input = command.input as { ProjectionExpression?: string }
+      if (!raced && input.ProjectionExpression?.startsWith('pk, sk, issuer')) {
+        raced = true
+        await register('late', {}, 'me')
+      }
+      return out
+    }
+    await new DynamoUserRepository(
+      db.client,
+      TABLE,
+      async () => {},
+      () => clock.now().getTime(),
+    ).remove('me')
+    expect(db.all().filter((i) => i.pk !== 'RESCHEDULE')).toEqual([])
   })
 
   it('is not listed once the device has expired, even before TTL deletes it', async () => {

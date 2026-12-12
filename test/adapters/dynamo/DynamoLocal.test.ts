@@ -193,6 +193,9 @@ describe.skipIf(!dynamoLocalAvailable)('Dynamo adapters on DynamoDB Local', () =
       await store.unclaimSend(announcement.id, install)
       expect(await store.claimSend(announcement.id, install, now)).toBe(true)
 
+      await store.markStuck(announcement, install, 2)
+      expect(await store.due(now)).toEqual([expect.objectContaining({ stuck: { installId: install, attempts: 2 } })])
+
       await store.remove(announcement)
       await store.advance(announcement, install)
       expect(await store.due(now)).toEqual([])

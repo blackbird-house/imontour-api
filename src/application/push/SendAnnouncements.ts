@@ -16,6 +16,9 @@ export type AnnouncementReport = {
 
 type Outcome = 'sent' | 'skipped' | 'failed' | 'retry'
 
+/** Ticks a device may fail on before the announcement moves past it. */
+const MAX_ATTEMPTS = 3
+
 /** How long APNs keeps trying an offline device. */
 const APNS_EXPIRY_MS = 24 * 60 * 60 * 1000
 
@@ -27,7 +30,9 @@ const isRetryable = (result: PushResult & { kind: 'failed' }) =>
  * Tick step 3: continues the announcements that are due, a page of the audience at a time, from each one's cursor.
  * A device is recorded before it is sent to, so a retried or overlapping tick never sends it twice (a crash in
  * between loses that one). A retryable failure takes the record back and stops that announcement until the next
- * tick. A finished announcement is deleted.
+ * tick (an unanswered request may so be sent again; the collapse id replaces it on the phone). A device that fails
+ * on {@link MAX_ATTEMPTS} ticks is left behind and counted as an error, so one device never holds up the rest. A
+ * finished announcement is deleted.
  */
 export class SendAnnouncements {
   constructor(
@@ -59,9 +64,10 @@ export class SendAnnouncements {
       for (const member of page.members) {
         if (matchesAudience(member, announcement)) {
           if (!(await this.budget.next())) return (await save(), false)
+          const attempt = announcement.stuck?.installId === member.installId ? announcement.stuck.attempts + 1 : 1
           let outcome: Outcome
           try {
-            outcome = await this.deliver(announcement, member)
+            outcome = await this.deliver(announcement, member, attempt >= MAX_ATTEMPTS)
           } catch (err) {
             console.error(
               `announcement ${announcement.id} to install ${member.installId} failed: ${(err as Error).name}: ${(err as Error).message}`,
@@ -71,8 +77,10 @@ export class SendAnnouncements {
           }
           if (outcome === 'retry') {
             report.failed += 1
+            await this.store.markStuck(announcement, member.installId, attempt)
             return (await save(), true)
           }
+          if (outcome === 'failed' && attempt >= MAX_ATTEMPTS) report.errors += 1
           report[outcome] += 1
         }
         cursor = member.installId
@@ -85,7 +93,11 @@ export class SendAnnouncements {
     }
   }
 
-  private async deliver(announcement: StoredAnnouncement, member: AudienceMember): Promise<Outcome> {
+  private async deliver(
+    announcement: StoredAnnouncement,
+    member: AudienceMember,
+    lastAttempt: boolean,
+  ): Promise<Outcome> {
     // The audience item can be a moment old: the device record decides.
     const found = await this.devices.get(member.userId, member.installId)
     if (!found || !found.target.token || found.target.topic === null || found.device.preferences.announcements !== true)
@@ -106,7 +118,8 @@ export class SendAnnouncements {
       return 'skipped'
     }
     console.warn(`announcement ${announcement.id} not sent: ${result.status ?? '-'} ${result.reason}`)
-    if (!isRetryable(result)) return 'failed'
+    // On the last attempt the record stays, so the device is not tried again.
+    if (!isRetryable(result) || lastAttempt) return 'failed'
     await this.store.unclaimSend(announcement.id, member.installId)
     return 'retry'
   }

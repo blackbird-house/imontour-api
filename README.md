@@ -235,7 +235,7 @@ curl -s -X POST https://<api>/v1/admin/announcements \
 ```
 
 - `title` (up to 100 characters) and `body` (up to 500) map a locale to text; `en` is required and is what any other locale gets. A device in `pt-BR` takes `pt-BR`, else `pt`, else `en`.
-- Optional: `platforms` (`ios`, `ipados`, `macos`), `minAppVersion` (`1.2.0`), `locales` (`pt` takes `pt-BR` too), `sendAt` (ISO 8601, at most 30 days ahead), `dryRun`. Unknown fields are refused, and the body is at most 8 KB.
+- Optional: `platforms` (`ios`, `ipados`, `macos`), `minAppVersion` (`1.2.0`), `locales` (`pt` takes `pt-BR` too), `sendAt` (ISO 8601, at most 30 days ahead). `dryRun` is required (`true` or `false`). Unknown fields are refused, and the body is at most 8 KB.
 - `dryRun: true` answers `{ dryRun, devices }` and stores nothing. Otherwise 202 `{ id, sendAt, devices }`; `devices` is the count now, not a promise.
 - One announcement per environment every 24 hours, counted from when it is accepted: a second is 429 with `Retry-After`.
 - The 15-minute push tick sends it in paced batches (dev and staging take about 100 devices per tick), each device once. It stops 7 days after `sendAt`. Without APNs credentials nothing is sent.

@@ -7,7 +7,11 @@
 import type { Announcement, AudienceMember } from '../../domain/push/Announcement.js'
 
 /** A stored announcement and how far through the audience it got (the last install handled). */
-export type StoredAnnouncement = Announcement & { afterInstallId: string | null }
+export type StoredAnnouncement = Announcement & {
+  afterInstallId: string | null
+  /** The install the last tick stopped at after a retryable failure, and on how many ticks it has. */
+  stuck: { installId: string; attempts: number } | null
+}
 
 export type AudiencePage = {
   members: AudienceMember[]
@@ -25,6 +29,8 @@ export interface AnnouncementStore {
   due(now: Date): Promise<StoredAnnouncement[]>
   /** Saves the cursor. Does nothing if the announcement is gone. */
   advance(announcement: Announcement, afterInstallId: string): Promise<void>
+  /** Records that a tick stopped at this install. Does nothing if the announcement is gone. */
+  markStuck(announcement: Announcement, installId: string, attempts: number): Promise<void>
   remove(announcement: Announcement): Promise<void>
 
   /** A page of devices with announcements on, in install order, expired ones left out. */
