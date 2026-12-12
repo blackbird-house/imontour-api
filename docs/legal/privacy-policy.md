@@ -14,7 +14,7 @@ This policy covers the Imontour app and the service behind it, which saves your 
 
 - **Account details.** When you sign in with Apple or Google we receive an identifier for your account and, if you allow it, your email address. If you choose, you can set a display name and your app language.
 - **Your trips.** The trips and destinations you create: names, places, dates and any text you type.
-- **Notification details.** If you allow notifications, we store a token Apple gives your device so we can send them, together with your device type, app version, language, time zone, when you last used the app and which notifications you chose (trip reminders, how many days ahead, announcements). We use them only to send you the notifications you chose, and remove them when you sign out, turn notifications off or delete your account, or once you have not used the app on that device for 90 days. To send trip reminders at the right time we also keep a short record of each reminder due to your device (which trip and destination it is for, and when).
+- **Notification details.** If you allow notifications, we store a token Apple gives your device so we can send them, together with your device type, app version, language, time zone, when you last used the app and which notifications you chose (trip reminders, how many days ahead, announcements). We use them only to send you the notifications you chose, and remove them when you sign out, turn notifications off or delete your account, or once you have not used the app on that device for 90 days. To send trip reminders at the right time we also keep a short record of each reminder due to your device (which trip and destination it is for, and when), and if you chose announcements, a record that an announcement reached your device so it is not sent twice.
 - **Technical logs.** Our hosting provider records technical details of requests (such as IP address, time, and the page requested) to keep the service running and secure. These logs are not linked to your account by us.
 
 We do not collect your device location, contacts or photos through the service, we do not use advertising or tracking, and we do not sell your data.
@@ -32,7 +32,7 @@ These providers act on our behalf under their own data-protection terms. ⟦Tran
 
 ## How long we keep it
 
-Account details and trips are kept until you delete your account. Notification details are removed 90 days after you last used the app on that device (usually within a few days after that), and reminder records 30 days after the reminder was due. Technical logs are kept for 14 days. Backups, once enabled, may hold deleted data for up to ⟦backup window⟧.
+Account details and trips are kept until you delete your account. Notification details are removed 90 days after you last used the app on that device (usually within a few days after that), and reminder and announcement records 30 days after the reminder was due or the announcement was sent. Technical logs are kept for 14 days. Backups, once enabled, may hold deleted data for up to ⟦backup window⟧.
 
 ## Your rights and choices
 

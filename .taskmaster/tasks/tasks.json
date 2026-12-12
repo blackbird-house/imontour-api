@@ -293,7 +293,7 @@
         "testStrategy": "openapi:check and collection:check pass; build, lint and test are green; README covers every new env var and script.",
         "priority": "low",
         "dependencies": [7, 8, 9],
-        "status": "pending",
+        "status": "in-progress",
         "subtasks": []
       }
     ],
