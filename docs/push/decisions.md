@@ -121,6 +121,14 @@ Items (single table, no secondary index; `expiresAt` is the table's existing TTL
 - **Account deletion** also removes the user's audience items, so their locale and app version don't outlive the account. Its due pointers hold only ids and expire within a day; the tick deletes any it meets with no ledger row.
 - **Rejected.** A local script with AWS credentials: it would need a person's AWS access to the table, and the admin route already has the key pattern and the export precedent. A `Scan` of all devices per announcement: it grows with the table.
 
+**As built in task 9 (2026-12-12):**
+
+- A device is recorded (`pk=ANNOUNCEMENTSENT#<id>`, `sk=INSTALL#<installId>`) before it is sent to, so a retried or overlapping tick never sends it twice; a tick that dies between the two loses that one device. A retryable APNs failure (no answer, 403, 429, 5xx) takes the record back and stops that announcement until the next tick; any other failure is logged and skipped.
+- A sent announcement is deleted. One not finished 7 days after `sendAt` expires. `sendAt` is at most 30 days ahead.
+- The daily limit is one item (`pk=ANNOUNCEMENT_LIMIT`), written in the same transaction as the announcement, counted from when the request is accepted, not from `sendAt`.
+- The send step re-reads each device, so turning announcements off stops one already queued.
+- Devices registered before this shipped have no audience item until their next registration.
+
 ## 6. Question 3: time-zone drift between app launches
 
 **Decision: accepted, as the app proposed.** Between launches the server uses the last time zone the app sent. When the app sends a new `timeZone`, the device is marked for rescheduling and its pending reminders move to the new zone on the next tick. The worst case is one reminder at 09:00 in the zone the person just left.

@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { DynamoAnnouncementStore } from '../../../src/adapters/dynamo/DynamoAnnouncementStore.js'
 import { DynamoDeviceRepository } from '../../../src/adapters/dynamo/DynamoDeviceRepository.js'
 import { DynamoIdentityRepository } from '../../../src/adapters/dynamo/DynamoIdentityRepository.js'
 import { DynamoTripRepository } from '../../../src/adapters/dynamo/DynamoTripRepository.js'
@@ -165,6 +166,36 @@ describe.skipIf(!dynamoLocalAvailable)('Dynamo adapters on DynamoDB Local', () =
       expect((await partition(second)).filter((i) => i.sk.startsWith('DEVICE#'))).toHaveLength(1)
       expect(await repo.getPushTarget(second, install)).not.toBeNull()
       expect(await repo.getPushTarget(first, install)).toBeNull()
+    })
+  })
+
+  describe('DynamoAnnouncementStore', () => {
+    it('limits, stores, pages the audience, moves its cursor and records each send once', async () => {
+      const store = new DynamoAnnouncementStore(t.db, t.tableName)
+      const devices = new DynamoDeviceRepository(t.db, t.tableName)
+      const userId = randomUUID()
+      const install = randomUUID()
+      await devices.upsert(userId, install, { ...device, preferences: { announcements: true } })
+
+      const now = new Date()
+      const announcement = { id: randomUUID(), title: { en: 'T' }, body: { en: 'B' }, sendAt: now }
+      expect(await store.create(announcement, now)).toEqual({ accepted: true })
+      expect(await store.create({ ...announcement, id: randomUUID() }, now)).toMatchObject({ accepted: false })
+
+      expect((await store.audience(null)).members.map((m) => m.installId)).toContain(install)
+      expect((await store.audience(install)).members.map((m) => m.installId)).not.toContain(install)
+
+      await store.advance(announcement, install)
+      expect(await store.due(now)).toEqual([expect.objectContaining({ id: announcement.id, afterInstallId: install })])
+
+      expect(await store.claimSend(announcement.id, install, now)).toBe(true)
+      expect(await store.claimSend(announcement.id, install, now)).toBe(false)
+      await store.unclaimSend(announcement.id, install)
+      expect(await store.claimSend(announcement.id, install, now)).toBe(true)
+
+      await store.remove(announcement)
+      await store.advance(announcement, install)
+      expect(await store.due(now)).toEqual([])
     })
   })
 

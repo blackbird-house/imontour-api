@@ -42,9 +42,9 @@ describe('Bruno collection', () => {
     ([name]) => name.endsWith('.yml') && /^[A-Z][^/]*\//.test(name) && !name.endsWith('folder.yml'),
   )
 
-  it('has one request per OpenAPI operation plus the operator export, in the same folders', () => {
+  it('has one request per OpenAPI operation plus the two operator routes, in the same folders', () => {
     const operations = Object.values(doc.paths).flatMap((ops) => Object.values(ops))
-    expect(requestFiles).toHaveLength(operations.length + 1)
+    expect(requestFiles).toHaveLength(operations.length + 2)
     const folders = Object.keys(files)
       .filter((n) => n.endsWith('/folder.yml'))
       .map((n) => n.split('/')[0])

@@ -15,6 +15,7 @@ import { AppleIdTokenRevoker, NoopAppleTokenRevoker } from '../adapters/auth/App
 import { JwtVerifier } from '../adapters/auth/JwtVerifier.js'
 import { StaticRemoteConfigSource } from '../adapters/config/StaticRemoteConfigSource.js'
 import { createDynamoClient, type DynamoDb } from '../adapters/dynamo/client.js'
+import { DynamoAnnouncementStore } from '../adapters/dynamo/DynamoAnnouncementStore.js'
 import { DynamoDeviceRepository } from '../adapters/dynamo/DynamoDeviceRepository.js'
 import { DynamoHealthCheck } from '../adapters/dynamo/DynamoHealthCheck.js'
 import { DynamoIdentityRepository } from '../adapters/dynamo/DynamoIdentityRepository.js'
@@ -42,8 +43,10 @@ import type { Clock } from '../application/ports/Clock.js'
 import type { IdGenerator } from '../application/ports/IdGenerator.js'
 import type { PushSender } from '../application/ports/PushSender.js'
 import type { SecretSource } from '../application/ports/SecretSource.js'
+import { CreateAnnouncement } from '../application/push/CreateAnnouncement.js'
 import { RescheduleMarkedUsers } from '../application/push/RescheduleMarkedUsers.js'
 import { RunPushTick, type TickReport } from '../application/push/RunPushTick.js'
+import { SendAnnouncements } from '../application/push/SendAnnouncements.js'
 import { SendDueReminders } from '../application/push/SendDueReminders.js'
 import { createTripUseCases } from '../application/trips/TripUseCases.js'
 import { createUserUseCases } from '../application/users/UserUseCases.js'
@@ -178,14 +181,18 @@ export async function createSystemRoutes(
   }
 }
 
-/** AdminFunction: POST /v1/admin/export, with its own API key (404 without one). */
+/** AdminFunction: POST /v1/admin/export and /v1/admin/announcements, with its own API key (404 without one). */
 export async function createAdminRoutes(env: Env, options: ContainerOptions = {}): Promise<RouteTable> {
   const config = await loadFunctionConfig(env, ADMIN_SECRETS, options.secrets)
-  const exportUserData = new ExportUserData(
-    new DynamoUserExportReader(dynamo(options), config.dynamoTable),
-    options.clock ?? systemClock,
+  const db = dynamo(options)
+  const clock = options.clock ?? systemClock
+  const exportUserData = new ExportUserData(new DynamoUserExportReader(db, config.dynamoTable), clock)
+  const createAnnouncement = new CreateAnnouncement(
+    new DynamoAnnouncementStore(db, config.dynamoTable, clock),
+    clock,
+    options.ids ?? randomIds,
   )
-  return adminRoutes({ exportUserData, apiKey: config.adminApiKey })
+  return adminRoutes({ exportUserData, createAnnouncement, apiKey: config.adminApiKey })
 }
 
 /** The tick stops starting work this long after it began; its Lambda timeout (template.yaml) leaves room to finish. */
@@ -222,17 +229,27 @@ export async function createPushTick(env: Env, options: ContainerOptions = {}): 
     })
     const metered = meteredDynamo(db, pacer.record)
     const ledger = new DynamoReminderLedger(metered, config.dynamoTable, { clock })
+    const devices = new DynamoDeviceRepository(metered, config.dynamoTable, clock)
     const send = sender
       ? new SendDueReminders(
           ledger,
-          new DynamoDeviceRepository(metered, config.dynamoTable, clock),
+          devices,
           new DynamoTripRepository(metered, config.dynamoTable),
           sender,
           clock,
           pacer,
         )
       : null
-    return new RunPushTick(new RescheduleMarkedUsers(ledger, sha256ReminderIds, clock, pacer), send).execute()
+    const announce = sender
+      ? new SendAnnouncements(
+          new DynamoAnnouncementStore(metered, config.dynamoTable, clock),
+          devices,
+          sender,
+          clock,
+          pacer,
+        )
+      : null
+    return new RunPushTick(new RescheduleMarkedUsers(ledger, sha256ReminderIds, clock, pacer), send, announce).execute()
   }
 }
 

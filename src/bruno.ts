@@ -40,6 +40,20 @@ const ADMIN_EXPORT = {
   body: { email: 'person@example.com' },
 }
 
+const ADMIN_ANNOUNCEMENT = {
+  name: 'Send an announcement (operator only)',
+  docs: [
+    'Pushes an announcement to every device with announcements on, sent by the 15-minute tick. Same key and 404 rule as the export.',
+    'The example body is a dry run: it only answers how many devices it would reach. Set dryRun to false to send. One per environment every 24 hours (429 with Retry-After).',
+    'Optional: platforms, minAppVersion, locales, sendAt (at most 30 days ahead). Never put personal or trip content in it.',
+  ].join('\n\n'),
+  body: {
+    title: { en: 'Imontour news' },
+    body: { en: 'Something new is waiting in the app.' },
+    dryRun: true,
+  },
+}
+
 const SET_TRIP_VARS = [
   '// Keeps {{tripId}} and {{etag}} up to date for the next request.',
   'if (res.getStatus() < 300) {',
@@ -236,6 +250,20 @@ export function buildBrunoCollectionFiles(doc: OpenApiDocument): Record<string, 
       ],
       body: ADMIN_EXPORT.body,
       docs: ADMIN_EXPORT.docs,
+    },
+    {
+      name: ADMIN_ANNOUNCEMENT.name,
+      seq: 2,
+      method: 'POST',
+      url: '{{baseUrl}}/v1/admin/announcements',
+      auth: 'bearer',
+      bearerVar: 'adminApiKey',
+      headers: [
+        { key: 'Content-Type', value: 'application/json' },
+        { key: 'Accept', value: 'application/json' },
+      ],
+      body: ADMIN_ANNOUNCEMENT.body,
+      docs: ADMIN_ANNOUNCEMENT.docs,
     },
   ])
 

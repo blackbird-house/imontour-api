@@ -6,7 +6,9 @@
 
 import { ZodError } from 'zod'
 import { ServiceUnavailableError, UnauthorizedError } from '../../application/ports/IdentityVerifier.js'
+import { AnnouncementRateLimitedError } from '../../application/push/Announcements.js'
 import { InvalidCursorError } from '../../application/shared/Page.js'
+import { InvalidAnnouncementError } from '../../domain/push/Announcement.js'
 import { NotFoundError } from '../../domain/shared/errors.js'
 import {
   DuplicateTripError,
@@ -72,6 +74,10 @@ export function toErrorResponse(err: unknown, requestId: string): HttpResponse {
   }
   if (err instanceof RevisionRequiredError) {
     return json(428, errorBody('precondition_required', 'If-Match header is required'))
+  }
+  if (err instanceof InvalidAnnouncementError) return json(422, errorBody('unprocessable', err.message))
+  if (err instanceof AnnouncementRateLimitedError) {
+    return json(429, errorBody('rate_limited', err.message), { 'retry-after': String(err.retryAfterSeconds) })
   }
   if (err instanceof InvalidTripError) return json(422, errorBody('unprocessable', err.message))
   if (err instanceof InvalidCursorError) return json(400, errorBody('bad_request', 'cursor: invalid cursor'))

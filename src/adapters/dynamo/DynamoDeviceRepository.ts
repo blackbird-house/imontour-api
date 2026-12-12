@@ -9,6 +9,9 @@
  * Both carry `expiresAt` (epoch seconds), 90 days after the last upsert: the table's TTL removes a device not seen
  * for that long, typically within a few days, and every read here treats an item past it as gone.
  *
+ * A device with `preferences.announcements` true also has its announcement audience item (see
+ * DynamoAnnouncementStore), with the same `expiresAt`, written and removed in the same transaction.
+ *
  * Writes that touch both go through one transaction, with the owner item as an optimistic lock. Each write also puts
  * the reschedule mark of every user it affects (pk=RESCHEDULE, see DynamoReminderLedger) in that transaction, so the
  * push tick recomputes their reminders.
@@ -26,6 +29,7 @@ import type { PushTarget } from '../../domain/devices/Push.js'
 import type { Clock } from '../../application/ports/Clock.js'
 import { systemClock } from '../system/systemClock.js'
 import { isExpired, tableKeys, type DynamoDb } from './client.js'
+import { audienceItem, audienceKey } from './DynamoAnnouncementStore.js'
 import { rescheduleMarkItem } from './DynamoReminderLedger.js'
 
 type DeviceItem = DeviceInput & {
@@ -105,6 +109,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
               },
             },
             { Put: { TableName: this.tableName, Item: rescheduleMarkItem(userId, this.clock.now()) } },
+            { Delete: { TableName: this.tableName, Key: audienceKey(installId) } },
           ],
         }),
       )
@@ -179,6 +184,18 @@ export class DynamoDeviceRepository implements DeviceRepository {
       { Put: { TableName: this.tableName, Item: item } },
     ]
     transactItems.push({ Put: { TableName: this.tableName, Item: rescheduleMarkItem(userId, this.clock.now()) } })
+    if (input.preferences.announcements === true) {
+      const member = {
+        installId,
+        userId,
+        platform: input.platform,
+        appVersion: input.appVersion,
+        locale: input.locale,
+      }
+      transactItems.push({ Put: { TableName: this.tableName, Item: audienceItem(member, expiresAt) } })
+    } else if (previousItem?.preferences.announcements === true) {
+      transactItems.push({ Delete: { TableName: this.tableName, Key: audienceKey(installId) } })
+    }
     if (previousOwner && previousOwner !== userId) {
       transactItems.push({ Delete: { TableName: this.tableName, Key: this.deviceKey(previousOwner, installId) } })
       transactItems.push({
@@ -187,6 +204,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
     }
     for (const stale of await this.overflow(userId, installId)) {
       transactItems.push({ Delete: { TableName: this.tableName, Key: this.deviceKey(userId, stale) } })
+      transactItems.push({ Delete: { TableName: this.tableName, Key: audienceKey(stale) } })
     }
 
     await this.db.send(new TransactWriteCommand({ TransactItems: transactItems }))

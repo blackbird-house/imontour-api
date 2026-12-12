@@ -224,6 +224,23 @@ curl -s -X POST https://<api>/v1/admin/export \
 - The address travels in the body, not the URL, and the audit log line (`admin export: users <ids>`) never contains it. Wrong or missing key: 401.
 - Rotate the key by changing the env var and redeploying. Remove it to switch the route off.
 
+### Announcements (operator only)
+
+`POST /v1/admin/announcements` pushes a message to every device with `preferences.announcements` true. Same key as the export, also outside `openapi.yaml` and in the Bruno **Admin** folder ([design](docs/push/decisions.md), decision 5).
+
+```sh
+curl -s -X POST https://<api>/v1/admin/announcements \
+  -H "Authorization: Bearer $ADMIN_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"title":{"en":"News","pt-BR":"Novidades"},"body":{"en":"Something new","pt-BR":"Algo novo"},"dryRun":true}'
+```
+
+- `title` (up to 100 characters) and `body` (up to 500) map a locale to text; `en` is required and is what any other locale gets. A device in `pt-BR` takes `pt-BR`, else `pt`, else `en`.
+- Optional: `platforms` (`ios`, `ipados`, `macos`), `minAppVersion` (`1.2.0`), `locales` (`pt` takes `pt-BR` too), `sendAt` (ISO 8601, at most 30 days ahead), `dryRun`. Unknown fields are refused, and the body is at most 8 KB.
+- `dryRun: true` answers `{ dryRun, devices }` and stores nothing. Otherwise 202 `{ id, sendAt, devices }`; `devices` is the count now, not a promise.
+- One announcement per environment every 24 hours, counted from when it is accepted: a second is 429 with `Retry-After`.
+- The 15-minute push tick sends it in paced batches (dev and staging take about 100 devices per tick), each device once. It stops 7 days after `sendAt`. Without APNs credentials nothing is sent.
+- The payload is `kind: "announcement"` with literal `title` and `body`; never put personal or trip content in them. Devices registered before this shipped join the audience at their next registration.
+
 ### Account deletion and Sign in with Apple
 
 Apple requires an app that offers Sign in with Apple to **revoke the user's token** when they delete their account. The identity provider does not do that, and a native sign-in gives us no refresh token, so the app sends a fresh authorization code on deletion:

@@ -276,6 +276,7 @@ describe('the push tick over the DynamoDB adapters', () => {
       new RunPushTick(
         new RescheduleMarkedUsers(ledger, sha256ReminderIds, clock, new StepBudget()),
         new SendDueReminders(ledger, devices, trips, sender, clock, new StepBudget()),
+        null,
       ).execute()
 
     await tick()

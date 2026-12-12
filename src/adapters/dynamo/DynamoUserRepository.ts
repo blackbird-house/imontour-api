@@ -8,6 +8,7 @@ import { marshall } from '@aws-sdk/util-dynamodb'
 import type { Identity, UpdateUserInput, User } from '../../domain/users/User.js'
 import type { UserRepository } from '../../application/users/UserRepository.js'
 import { isExpired, tableKeys, type DynamoDb } from './client.js'
+import { audienceKey } from './DynamoAnnouncementStore.js'
 import { RESCHEDULE_PK } from './DynamoReminderLedger.js'
 
 type UserItem = {
@@ -102,6 +103,7 @@ export class DynamoUserRepository implements UserRepository {
       subject?: string
       email?: string | null
       expiresAt?: number
+      preferences?: { announcements?: unknown }
     }[] = []
     let lastKey: Record<string, unknown> | undefined
     do {
@@ -110,7 +112,7 @@ export class DynamoUserRepository implements UserRepository {
           TableName: this.tableName,
           KeyConditionExpression: 'pk = :pk',
           ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
-          ProjectionExpression: 'pk, sk, issuer, subject, email, expiresAt',
+          ProjectionExpression: 'pk, sk, issuer, subject, email, expiresAt, preferences',
           ExclusiveStartKey: lastKey,
         }),
       )
@@ -132,17 +134,19 @@ export class DynamoUserRepository implements UserRepository {
     // An expired device's owner item is skipped: TTL may already have deleted it and another account
     // registered the install since, so the item may name someone else now. If it is still ours, it has
     // expired too, and TTL removes it.
-    const installOwners = allItems
-      .filter((i) => i.sk.startsWith('DEVICE#') && !isExpired(i, new Date(this.now())))
-      .map((i) => ({ pk: tableKeys.installPk(i.sk.slice('DEVICE#'.length)), sk: tableKeys.ownerSk() }))
+    const devices = allItems.filter((i) => i.sk.startsWith('DEVICE#') && !isExpired(i, new Date(this.now())))
+    const installId = (i: { sk: string }) => i.sk.slice('DEVICE#'.length)
+    const installOwners = devices.map((i) => ({ pk: tableKeys.installPk(installId(i)), sk: tableKeys.ownerSk() }))
+    // Their announcement audience items too, so a locale or app version never outlives the account.
+    const audience = devices.filter((i) => i.preferences?.announcements === true).map((i) => audienceKey(installId(i)))
     const identityOwners = identities.map(({ issuer, subject }) => ({
       pk: tableKeys.identityOwnerPk(issuer, subject),
       sk: tableKeys.ownerSk(),
     }))
 
     // 2. Delete in an order where a partial failure always leaves what a retry needs:
-    //   a. everything except identity items, identity owners and the profile (install owners first,
-    //      in their own batches; then devices, trips, ...), in batches with backoff;
+    //   a. everything except identity items, identity owners and the profile (install owners and audience
+    //      items first, in their own batches; then devices, trips, ...), in batches with backoff;
     //   b. the identity items, the identity owners and the profile together in ONE transaction,
     //      as the very last step: all or nothing. Until it commits, the identity still resolves to
     //      this user and a retry still finds the identities, so a retry finishes the job.
@@ -160,10 +164,10 @@ export class DynamoUserRepository implements UserRepository {
       { pk: RESCHEDULE_PK, sk: tableKeys.userPk(userId) },
     ]
 
-    // Install owners get their own batches, finished before any device is touched: a retry derives
-    // them from the DEVICE# items, so a device must not go while its owner item is still there.
+    // Install owners and audience items get their own batches, finished before any device is touched: a retry
+    // derives them from the DEVICE# items, so a device must not go while those are still there.
     const deadline = this.now() + REMOVE_DEADLINE_MS
-    for (const group of [installOwners, others]) {
+    for (const group of [[...installOwners, ...audience], others]) {
       for (let i = 0; i < group.length; i += 25) {
         await this.batchDelete(
           group.slice(i, i + 25).map((item) => ({
