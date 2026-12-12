@@ -83,3 +83,14 @@ describe('template.yaml: table indexes (ADR 0002)', () => {
     expect(props.AttributeDefinitions).toContainEqual({ AttributeName: 'lsi1sk', AttributeType: 'S' })
   })
 })
+
+describe('template.yaml: data that outlives the stack', () => {
+  // Retain keeps the table and user pool when the stack is deleted or they are replaced. RetainExceptOnCreate also
+  // lets a failed first deploy roll back cleanly: with plain Retain the rollback keeps them, and the next deploy
+  // fails because the table name imontour-<stage> is taken.
+  it.each(['Table', 'UserPool'])('%s is retained, except when the deploy that creates it rolls back', (name) => {
+    const resource = res[name] as unknown as { DeletionPolicy: string; UpdateReplacePolicy: string }
+    expect(resource.DeletionPolicy).toBe('RetainExceptOnCreate')
+    expect(resource.UpdateReplacePolicy).toBe('Retain')
+  })
+})

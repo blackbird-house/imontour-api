@@ -93,11 +93,14 @@ Globals:
 Resources:
   # ── Data ──────────────────────────────────────────────────────────────────
   # Single table. Retained if the stack is deleted or the table replaced, so a
-  # bad deploy can't lose data. No point-in-time recovery or backups (not free).
+  # bad deploy can't lose data (RetainExceptOnCreate: a failed first deploy
+  # still rolls back cleanly, instead of leaving a table whose name blocks the
+  # next attempt). In prod, deletion protection makes that rollback stop with
+  # ROLLBACK_FAILED instead: turn protection off and continue the rollback. No point-in-time recovery or backups (not free).
   # Encryption at rest uses the AWS-owned key (free, the default).
   Table:
     Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub 'imontour-${Stage}'
@@ -142,7 +145,7 @@ Resources:
   # deleting it would lock every user out.
   UserPool:
     Type: AWS::Cognito::UserPool
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       UserPoolName: !Sub 'imontour-${Stage}'

@@ -113,7 +113,7 @@ curl -s -X PATCH $BASE/v1/me \
 
 `APP_ENV` selects the environment: `local`, `dev`, `staging` or `prod`. Each deployed environment is its own AWS project (account) in `eu-north-1`, see [AWS account setup](#aws-account-setup-sam-migration). Templates of the variables each one reads live in [`env/`](env/) (`local.env.example`, `dev.env.example`, `staging.env.example`, `prod.env.example`).
 
-**Nothing is set by hand.** Deployed values come from [`template.yaml`](template.yaml); secrets are committed encrypted with SOPS + age (`secrets/<env>.enc.yaml`) and pushed to SSM Parameter Store by script (Phase 5 of the plan). `.env` and `.env.*` are git-ignored; only the `env/*.example` templates are committed.
+**Nothing is set by hand.** Deployed values come from [`template.yaml`](template.yaml); secrets are committed encrypted with SOPS + age (`secrets/<env>.enc.yaml`) and pushed to SSM Parameter Store by `scripts/aws-secrets.sh` (see [`secrets/README.md`](secrets/README.md)). `.env` and `.env.*` are git-ignored; only the `env/*.example` templates are committed.
 
 | Environment | AWS project (CLI profile) | Deployed from |
 |---|---|---|
@@ -313,11 +313,22 @@ It creates the CloudFormation service role `imontour-guardrails-cfn`, the stack 
 
 ## Deploying
 
-Deploys go through CloudFormation: `sam deploy` with the stack `imontour-api-<env>` and the role from that project's bootstrap stack, from GitHub Actions on the environment's trigger (`develop`, `staging`, `v*` tags). This is being built in Phases 2 and 6 of the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md); nothing is deployed yet.
+Deploys go through CloudFormation: `sam deploy` with the stack `imontour-api-<env>` and the role from that project's bootstrap stack, from GitHub Actions on the environment's trigger (`develop`, `staging`, `v*` tags). This is being built in Phases 5 and 6 of the [serverless migration plan](docs/superpowers/plans/2026-12-11-serverless-sam-migration.md); until CI deploys (Phase 6), the owner deploys dev by hand as below.
 
-[`template.yaml`](template.yaml) takes one parameter, `Stage` (`dev`, `staging` or `prod`), and creates per stage: the table `imontour-<stage>` (provisioned capacity inside the free tier: dev and staging 5 RCU/5 WCU, prod 15/15, no secondary index; retained if the stack is deleted, deletion protection in prod), the Cognito user pool and iOS client (retained), the HTTP API `imontour-<stage>-api` with the Cognito JWT authorizer, stage throttling (dev/staging 10 rps burst 20, prod 50 rps burst 100) and access logs, four functions `imontour-<stage>-{trips,users,system,admin}` (Node 22, arm64, 256 MB, esbuild bundles of `src/handlers/*.ts`), and 14-day log groups. Health, config and admin export are public at the gateway (admin checks its own key). Secrets are SecureString parameters under `/imontour/<stage>/`, read at cold start: the users function may read only `apple/*` and `apns/*`, the admin function only `admin-api-key`. `sam build` bundles `src/handlers/{trips,users,system,admin,authTriggers}.ts` with esbuild, which SAM finds only on `PATH`: after `npm ci`, run `PATH="$PWD/node_modules/.bin:$PATH" sam build` (esbuild is a dev dependency). `sam validate --lint` checks the template.
+[`template.yaml`](template.yaml) takes one parameter, `Stage` (`dev`, `staging` or `prod`), and creates per stage: the table `imontour-<stage>` (provisioned capacity inside the free tier: dev and staging 5 RCU/5 WCU, prod 15/15, one local secondary index `lsi1` that shares the table's capacity; retained if the stack is deleted, except when the deploy that creates it fails, deletion protection in prod), the Cognito user pool and iOS client (retained the same way), the HTTP API `imontour-<stage>-api` with the Cognito JWT authorizer, stage throttling (dev/staging 10 rps burst 20, prod 50 rps burst 100) and access logs, four functions `imontour-<stage>-{trips,users,system,admin}` (Node 22, arm64, 256 MB, esbuild bundles of `src/handlers/*.ts`), and 14-day log groups. Health, config and admin export are public at the gateway (admin checks its own key). Secrets are SecureString parameters under `/imontour/<stage>/`, read at cold start: the users function may read only `apple/*` and `apns/*`, the admin function only `admin-api-key`. `sam build` bundles `src/handlers/{trips,users,system,admin,authTriggers}.ts` with esbuild, which SAM finds only on `PATH`: after `npm ci`, run `PATH="$PWD/node_modules/.bin:$PATH" sam build` (esbuild is a dev dependency). `sam validate --lint` checks the template.
 
 [`samconfig.toml`](samconfig.toml) holds one section per environment: stack `imontour-api-<env>`, Region `eu-north-1`, the local `aws login` profile `imontour-<env>`, and that project's artifacts bucket and `imontour-cfn-execution` role (from its `imontour-bootstrap` stack outputs). Staging and prod show the change set and ask before applying it; dev applies straight away. To deploy (the owner's step): `sam build && sam deploy --config-env dev`. `sam validate` (lint on by default) checks the template now.
+
+### Deploying dev by hand
+
+On the stop list: the owner runs these, signed in with `aws login --profile imontour-dev`. In order:
+
+1. **Guardrails** (`scripts/aws-guardrails.sh dev <alert-email>`): the $2 budget and the alarms. Already deployed; re-run only to change them.
+2. **Bootstrap** (`scripts/aws-bootstrap.sh dev`): brings `imontour-bootstrap` up to date with [`bootstrap.yaml`](bootstrap.yaml) (IAM only, free). Needed once before the first app deploy.
+3. **Secrets** (optional for a first deploy: a missing secret only turns its feature off): `scripts/aws-secrets.sh dev --dry-run`, then `scripts/aws-secrets.sh dev`. See [`secrets/README.md`](secrets/README.md).
+4. **App**: `npm ci`, then `npm run deploy:dev` (`sam build && sam deploy --config-env dev`). Then `aws cloudformation describe-stacks --stack-name imontour-api-dev --profile imontour-dev --query 'Stacks[0].Outputs'` lists the API URL, user pool, client id, issuer and table name.
+
+To remove it again: `sam delete --stack-name imontour-api-dev --profile imontour-dev --region eu-north-1`. The table and the user pool stay (they are retained); delete them separately if you mean to.
 
 The previous setup (Vercel functions, Supabase Postgres, `npm run migrate`) is retired; its files are in [`graveyard/vercel/`](graveyard/vercel/README.md) and [`graveyard/supabase/`](graveyard/supabase/README.md), and the old deploy steps are in git history (this README at commit `b422991`). The Supabase project itself still exists but nothing deploys to it.
 
@@ -460,9 +471,10 @@ src/                  hexagonal layers, see docs/architecture/layering.md
 docker-compose.yml    DynamoDB Local for development and tests
 template.yaml         SAM template (the app's AWS resources: table, user pool, HTTP API, functions, logs)
 samconfig.toml        SAM CLI settings per environment (stack, profile, bucket, deploy role)
+secrets/              SOPS-encrypted secrets per environment (README.md says how)
 bootstrap.yaml        per-project deploy identity (OIDC, roles, artifacts bucket)
 infra/aws/            per-project cost guardrails stack
-scripts/              aws-bootstrap.sh, aws-guardrails.sh, token, local-server, dynamo-local-init (lib/: template reading, routing, DynamoDB Local helpers), generate-openapi, generate-collection, build-legal;
+scripts/              aws-bootstrap.sh, aws-guardrails.sh, aws-secrets.sh (SOPS secrets to SSM), token, local-server, dynamo-local-init (lib/: template reading, routing, DynamoDB Local helpers), generate-openapi, generate-collection, build-legal;
                       claim-task.sh, autopilot.sh, resource-lock.sh (working agreement)
 docs/                 adr/, architecture/layering.md, features/ (PRDs), release/checklist.md, superpowers/ (older specs and plans)
 GLOSSARY.md           shared domain terms
