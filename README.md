@@ -276,7 +276,7 @@ A token that is still valid after deletion (it lives until `exp`) provisions a f
 
 ### Push notifications (devices)
 
-The API sends push notifications to the iOS app over APNs directly (no Firebase; see the iOS repo's ADR-0025 and `docs/api/push-requirements.md`). Stage 1 is built: the device records, the endpoints and the sender. The reminder tick is built (below) and waits on the owner's deploy, and so is the 90-day device retention; the announcement tool comes later (stage 1 design: `docs/superpowers/specs/2026-11-26-push-devices-design.md`; stages 2 and 3: `docs/push/decisions.md`).
+The API sends push notifications to the iOS app over APNs directly (no Firebase; see the iOS repo's ADR-0025 and `docs/api/push-requirements.md`). Stage 1 is built: the device records, the endpoints and the sender. The reminder tick, the 90-day device retention and the announcement tool ([Announcements](#announcements-operator-only)) are built and wait on the owner's deploy (stage 1 design: `docs/superpowers/specs/2026-11-26-push-devices-design.md`; stages 2 and 3: `docs/push/decisions.md`).
 
 - `PUT /v1/me/devices/{installId}`: register or update this install's device (APNs token and environment, platform, app version, locale, time zone, `lastActiveAt` and a flat `preferences` object). Idempotent. If the id belongs to another user the record moves to the caller. A user keeps at most 20 devices (the least recently active are dropped). `422` names the field that is out of range; a non-UUID `installId` is `404`.
 - `DELETE /v1/me/devices/{installId}`: always `204`, also when the record is missing or someone else's (which is not revealed and not touched).

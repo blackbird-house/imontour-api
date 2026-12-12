@@ -22,6 +22,39 @@ Reply to sections 2 to 4 of [`docs/api/push-requirements.md`](https://github.com
 | 2.4 | Announcements | An internal admin route behind a service key, with your filters (platform, minimum `appVersion`, locale) and now-or-later sending. At most one announcement per environment per day. Literal `title` and `body` in the device's locale, English otherwise, `kind: "announcement"`, no ids. | No |
 | 2.5 | Account deletion | Already removes the devices (stage 1). It now also removes the account's reminders and announcement list entries. | No |
 
+## What the server sends (as built, 2026-12-12)
+
+Stages 2 and 3 are built and merged; they reach dev with the next deploy. Every push is an `alert` push (`apns-push-type: alert`, priority 10) with `sound: "default"`, and a top-level `kind` you can switch on.
+
+**Trip reminder.** Localized by the app from the keys (still our proposal, see below):
+
+```json
+{
+  "aps": {
+    "alert": { "title-loc-key": "PUSH_TRIP_START_TITLE", "loc-key": "PUSH_TRIP_START_BODY", "loc-args": ["3", "Lisbon"] },
+    "sound": "default",
+    "thread-id": "<tripId>"
+  },
+  "kind": "tripStart",
+  "tripId": "<tripId>",
+  "destinationId": "<destinationId>"
+}
+```
+
+- `kind` is `tripStart` (args `[leadDays, destinationName]`) or `leavingSoon` (keys `PUSH_LEAVING_SOON_*`, args `[fromDestinationName, toDestinationName]`). The names are the destination names as the user typed them.
+- `thread-id` is the trip id, so a trip's reminders group together. `apns-collapse-id` is the reminder's id, and `apns-expiration` is 3 hours after the due time.
+
+**Announcement.** Literal text in the device's `locale` (`pt-BR`, else `pt`, else English), no ids and no trip content:
+
+```json
+{ "aps": { "alert": { "title": "News", "body": "Something new" }, "sound": "default" }, "kind": "announcement" }
+```
+
+- `apns-collapse-id` is the announcement id, and `apns-expiration` is 24 hours after the send. Only devices with `preferences.announcements` true receive it, and turning it off stops one already queued.
+- A device registered before this ships joins the announcement audience at its next `PUT` (you send one at most hourly while the app is used, so it joins the next time the app is used).
+
+**Retention.** Every `PUT` moves the device's 90-day clock forward. A device past 90 days is gone for the API at once (no reminders, not counted in the 20-device cap) and deleted within a few days; registering it again starts a fresh record.
+
 ## What we need from you
 
 1. **Confirm "transition day".** We take it to be the start day of each destination after the first: the reminder goes at 18:00 the evening before. Tell us if your local reminders use a different rule, so the two match.
