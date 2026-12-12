@@ -4,7 +4,7 @@ Answers to section 11 of the app's chat API proposal, [`docs/features/chat-api-p
 
 Each decision gives the reason and the option we rejected. **Owner** marks a decision or a follow-up that needs a person, not code.
 
-The proposal was written for the old Vercel and Supabase stack. The API now runs on AWS (Lambda, API Gateway HTTP API, DynamoDB, Cognito, in eu-north-1, see the [serverless migration plan](../superpowers/plans/2026-12-11-serverless-sam-migration.md)) under a $10 a month spend cap, which shaped decisions 1 and 8.
+The proposal was written for the old Vercel and Supabase stack. The API now runs on AWS (Lambda, API Gateway HTTP API, DynamoDB, Cognito, in eu-north-1, see the [serverless migration plan](../superpowers/plans/2026-12-11-serverless-sam-migration.md)) under a $10 a month spend cap, which shaped decisions 1, 2 and 8.
 
 ## 1. Live-event transport and replay
 
@@ -29,11 +29,17 @@ The proposal was written for the old Vercel and Supabase stack. The API now runs
 
 **Rejected.** A moderation vendor: costs money and a contract before there are users to moderate.
 
-**Still open (Owner, before release, not before building):**
+**Settled 2026-12-12 (the owner, `chat/1`):**
 
-- The support email address itself, and where the app links it.
-- Automated scanning of uploads (malware, and matching against known illegal content). It costs money on AWS or needs an outside service; price it before release.
-- How long reported content is kept as evidence, and the process for illegal content (removal, and what must be reported to authorities). Both need the lawyer review the legal pages are already waiting for.
+- **Reports.** `POST /v1/chat/reports` takes `target: { type: "message", conversationId, messageId }` or `target: { type: "person", personId }`. A `person` report covers both the person's messages and their public profile (handle, bio, avatar; [follow decision 5](../follow/decisions.md#5-moderation-and-legal-duties)). A `person` target may carry an optional `context: "profile" | "conversation"`, which says where the report was sent from, so moderation knows whether to look at the profile or the conversations first. It does not change who may report or what is kept as evidence; left out, it is unknown. `context` on a `message` target answers `422`. Asked by the app in [#65](https://github.com/blackbird-house/imontour-api/issues/65).
+- **Reasons, one closed list for chat and profiles:** `spam`, `harassment`, `hate`, `violence`, `sexual_content`, `self_harm`, `impersonation`, `illegal`, `other`. `impersonation` is new; it is for a profile or account pretending to be someone else, which the owner already reviews (follow decision 5).
+- **The support contact is parked until the product's domain exists:** `support@<domain>`, set up together with the API's own domain and the invite-link domain ([follow decision 4](../follow/decisions.md#4-invite-link-domain)). It is on the [release checklist](../release/checklist.md). The app shows it in Settings and on the report sheet.
+- **No automated scanning of uploads at launch.** Moderation relies on reports and the owner's review within 24 hours. Uploads are accepted only as the photo and video types in decision 8, and are shown only inside the app to the other person in a conversation, or to people allowed to see a profile.
+  - **Why.** $0 and nothing to set up or run.
+  - **Accepted risk.** Known illegal images are found only when someone reports them. This is weaker for App Review and EU law than hash matching, and is to be revisited when there are real users ([backlog](../backlog.md)).
+  - **Rejected.** Hash matching against known illegal images (Microsoft PhotoDNA: free for qualifying services, but an application, weeks of waiting, and a frame-sampling step for video). Malware scanning (GuardDuty Malware Protection for S3: priced per GB and per object, against the $10 cap).
+- **Evidence is kept 180 days after the report is closed** (provisional; the lawyer confirms or changes the number before release), then deleted by DynamoDB TTL and an S3 lifecycle rule on the evidence copies. Unsending or deleting an account does not delete evidence attached to an open report.
+- **Illegal content:** the owner removes it at once (the media answers `404`, the message becomes `{ kind: "removed" }`), suspends the account where it fits, keeps the evidence, and reports it to the authorities as the lawyer advises. What must be reported, to whom and how fast is for the lawyer review the legal pages are already waiting for ([`docs/legal`](../legal/README.md)).
 
 ## 3. Retention and account deletion
 
