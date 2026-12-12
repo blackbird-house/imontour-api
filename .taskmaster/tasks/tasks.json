@@ -260,7 +260,7 @@
         "testStrategy": "Unit tests with a fixed clock, fake ports and the in-memory DynamoDB fake: each kind at the right local time across time zones (including +05:30 and +05:45) and DST; lead 0 sends nothing; a reminder more than 3 hours late is skipped; a fresh local schedule (matching revision) skips that device only; a second tick sends nothing; a lease that runs out is claimed again by a later tick and resends with the same collapse id; a time-zone change moves a pending reminder (same id, new dueAt and pointer) and never touches a sent or claimed one; a pointer with no ledger row (deleted account) is removed and skipped; editing a trip's dates replaces its pending reminder; deleting a trip or moving an install drops pending reminders; a mark set again during a reschedule is not lost; pacing stops at the capacity budget and the next tick continues.",
         "priority": "medium",
         "dependencies": [6],
-        "status": "pending",
+        "status": "in-progress",
         "subtasks": []
       },
       {
