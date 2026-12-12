@@ -18,4 +18,6 @@ export interface DeviceRepository {
   remove(userId: string, installId: string, ifToken?: string): Promise<void>
   /** Null when there is no such record or `userId` does not own it. */
   getPushTarget(userId: string, installId: string): Promise<PushTarget | null>
+  /** The record and where to send, strongly consistent. Null when there is no such record or `userId` does not own it. */
+  get(userId: string, installId: string): Promise<{ device: Device; target: PushTarget } | null>
 }

@@ -100,12 +100,19 @@ export class DynamoDeviceRepository implements DeviceRepository {
   }
 
   async getPushTarget(userId: string, installId: string): Promise<PushTarget | null> {
+    return (await this.get(userId, installId))?.target ?? null
+  }
+
+  async get(userId: string, installId: string): Promise<{ device: Device; target: PushTarget } | null> {
     const { Item } = await this.db.send(
       new GetCommand({ TableName: this.tableName, Key: this.deviceKey(userId, installId), ConsistentRead: true }),
     )
     if (!Item) return null
     const item = Item as DeviceItem
-    return { token: item.apnsToken, environment: item.apnsEnvironment, topic: item.bundleId }
+    return {
+      device: toDevice(item),
+      target: { token: item.apnsToken, environment: item.apnsEnvironment, topic: item.bundleId },
+    }
   }
 
   private async tryUpsert(userId: string, installId: string, input: DeviceInput): Promise<Device> {

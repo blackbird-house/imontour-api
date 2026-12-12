@@ -75,6 +75,13 @@ export class MemoryDeviceRepository implements DeviceRepository {
     const d = this.byInstall.get(installId)
     return d && d.userId === userId ? { token: d.apnsToken, environment: d.apnsEnvironment, topic: d.bundleId } : null
   }
+
+  async get(userId: string, installId: string): Promise<{ device: Device; target: PushTarget } | null> {
+    const d = this.byInstall.get(installId)
+    if (!d || d.userId !== userId) return null
+    const { userId: _u, installId: _i, ...device } = d
+    return { device, target: { token: d.apnsToken, environment: d.apnsEnvironment, topic: d.bundleId } }
+  }
 }
 
 export type MemoryHandlersOptions = {

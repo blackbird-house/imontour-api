@@ -59,6 +59,32 @@ describe('createApnsSender', () => {
     expect(full!.headers['apns-expiration']).toBe(String(Math.floor(expiresAt.getTime() / 1000)))
   })
 
+  it('sends a localized alert with its thread and extra keys, as the app reads trip reminders', async () => {
+    const { requests, transport } = fakeTransport()
+    await createApnsSender(config, transport).send(target, {
+      titleLocKey: 'PUSH_TRIP_START_TITLE',
+      locKey: 'PUSH_TRIP_START_BODY',
+      locArgs: ['3', 'London'],
+      kind: 'tripStart',
+      threadId: 'trip-1',
+      data: { tripId: 'trip-1', destinationId: 'd-1' },
+    })
+    expect(JSON.parse(requests[0]!.body)).toEqual({
+      aps: {
+        alert: {
+          'title-loc-key': 'PUSH_TRIP_START_TITLE',
+          'loc-key': 'PUSH_TRIP_START_BODY',
+          'loc-args': ['3', 'London'],
+        },
+        sound: 'default',
+        'thread-id': 'trip-1',
+      },
+      kind: 'tripStart',
+      tripId: 'trip-1',
+      destinationId: 'd-1',
+    })
+  })
+
   it('signs the provider token with ES256, kid = keyId, iss = teamId, and sends it as "bearer <jwt>"', async () => {
     const { requests, transport } = fakeTransport()
     await createApnsSender(config, transport).send(target, message)
