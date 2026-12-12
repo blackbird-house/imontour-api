@@ -138,8 +138,10 @@ Resources:
             - { AttributeName: lsi1sk, KeyType: RANGE }
           Projection: { ProjectionType: KEYS_ONLY }
       # TTL (free) removes items once expiresAt has passed: used sign-in token
-      # records (pk=USEDTOKEN#…) and the push reminder ledger (rows, due
-      # pointers and reschedule marks; docs/push/decisions.md, decision 2).
+      # records (pk=USEDTOKEN#…), the push reminder ledger (rows, due pointers
+      # and reschedule marks; docs/push/decisions.md, decision 2) and push
+      # devices with their install owner items, 90 days after the last
+      # registration (decision 8).
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
