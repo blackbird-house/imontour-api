@@ -177,6 +177,29 @@ describe('DynamoUserRepository.remove', () => {
     expect(db.all()).toEqual([])
   })
 
+  it('removes the reschedule mark, and a reminder row the tick wrote while the deletion ran', async () => {
+    const userId = await seedUser('sub-6', 1)
+    db.items.set(`RESCHEDULE\u0000USER#${userId}`, { pk: 'RESCHEDULE', sk: `USER#${userId}`, userId })
+    // The push tick adds a ledger row after the deletion read the partition, before the profile goes.
+    const send = db.send.bind(db)
+    let added = false
+    db.send = async (command: { input: unknown }) => {
+      if (!added && command instanceof TransactWriteCommand) {
+        added = true
+        db.items.set(`USER#${userId}\u0000REMINDER#r1`, {
+          pk: `USER#${userId}`,
+          sk: 'REMINDER#r1',
+          locArgs: ['3', 'Lisbon'],
+        })
+      }
+      return send(command)
+    }
+
+    await users.remove(userId)
+
+    expect(db.all()).toEqual([])
+  })
+
   describe('partial failure across several batches', () => {
     const DEVICES = 30 // 30 devices + 30 install owners = 60 items in batches of 25, then the transaction
 

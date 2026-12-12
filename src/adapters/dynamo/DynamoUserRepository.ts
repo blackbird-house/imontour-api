@@ -8,6 +8,7 @@ import { marshall } from '@aws-sdk/util-dynamodb'
 import type { Identity, UpdateUserInput, User } from '../../domain/users/User.js'
 import type { UserRepository } from '../../application/users/UserRepository.js'
 import { tableKeys, type DynamoDb } from './client.js'
+import { RESCHEDULE_PK } from './DynamoReminderLedger.js'
 
 type UserItem = {
   pk: string
@@ -137,7 +138,8 @@ export class DynamoUserRepository implements UserRepository {
     //      this user and a retry still finds the identities, so a retry finishes the job.
     const isLast = (i: { sk: string }) => i.sk === tableKeys.profileSk() || i.sk.startsWith('IDENTITY#')
     const others = allItems.filter((i) => !isLast(i))
-    const last = [...allItems.filter(isLast), ...identityOwners]
+    // The push tick's reschedule mark for this user goes with them (it lives outside the partition).
+    const last = [...allItems.filter(isLast), ...identityOwners, { pk: RESCHEDULE_PK, sk: tableKeys.userPk(userId) }]
 
     // Install owners get their own batches, finished before any device is touched: a retry derives
     // them from the DEVICE# items, so a device must not go while its owner item is still there.
@@ -154,7 +156,38 @@ export class DynamoUserRepository implements UserRepository {
     }
     await this.transactDelete(last, deadline)
 
+    // 3. Sweep: the push tick may have added a reminder row after step 1 read the partition. It can't
+    //    add one now that the profile is gone (DynamoReminderLedger.add checks it), so whatever is
+    //    left was written before, and this removes it. If this fails, those rows still expire by TTL.
+    const leftovers = await this.partitionKeys(userId)
+    for (let i = 0; i < leftovers.length; i += 25) {
+      await this.batchDelete(
+        leftovers.slice(i, i + 25).map((item) => ({ DeleteRequest: { Key: marshall(item) } })),
+        deadline,
+      )
+    }
+
     return identities
+  }
+
+  /** The keys of every item left in the user's partition. */
+  private async partitionKeys(userId: string): Promise<{ pk: string; sk: string }[]> {
+    const keys: { pk: string; sk: string }[] = []
+    let lastKey: Record<string, unknown> | undefined
+    do {
+      const result = await this.db.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          KeyConditionExpression: 'pk = :pk',
+          ExpressionAttributeValues: { ':pk': tableKeys.userPk(userId) },
+          ProjectionExpression: 'pk, sk',
+          ExclusiveStartKey: lastKey,
+        }),
+      )
+      for (const item of result.Items ?? []) keys.push({ pk: item.pk as string, sk: item.sk as string })
+      lastKey = result.LastEvaluatedKey as Record<string, unknown> | undefined
+    } while (lastKey)
+    return keys
   }
 
   /**

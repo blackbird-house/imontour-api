@@ -37,6 +37,8 @@ let ledger: DynamoReminderLedger
 
 beforeEach(() => {
   fake = new FakeDynamo()
+  // A live account: add() only writes while the user's profile exists.
+  fake.items.set(`USER#${USER}\u0000PROFILE`, { pk: `USER#${USER}`, sk: 'PROFILE' })
   clock = new FixedClock(new Date('2027-03-01T12:00:00Z'))
   consumed = []
   ledger = new DynamoReminderLedger(
@@ -74,6 +76,12 @@ describe('DynamoReminderLedger', () => {
     await ledger.add(USER, row('r1', '2027-03-29T08:00:00.000Z'))
     expect(stored('r1')!.state).toBe('sent')
     expect(pointers()).toEqual([])
+  })
+
+  it('adds nothing for an account that was deleted', async () => {
+    fake.items.delete(`USER#${USER}\u0000PROFILE`)
+    await ledger.add(USER, row('r1', '2027-03-29T08:00:00.000Z'))
+    expect(fake.all()).toEqual([])
   })
 
   it('moves and drops only pending rows, with their pointers', async () => {
@@ -152,7 +160,6 @@ describe('DynamoReminderLedger', () => {
   })
 
   it('reads a user’s trips, devices and rows in one pass, and reports the capacity used', async () => {
-    fake.items.set(`USER#${USER}\u0000PROFILE`, { pk: `USER#${USER}`, sk: 'PROFILE', email: 'a@example.com' })
     await ledger.add(USER, row('r1', '2027-03-29T08:00:00.000Z'))
     consumed.length = 0
     const sources = await ledger.loadUser(USER)

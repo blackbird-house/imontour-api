@@ -230,6 +230,15 @@ export class DynamoReminderLedger implements ReminderLedger {
             // A row in any state blocks the add, so a reminder already sent or skipped is never made again.
             { Put: { TableName: this.tableName, Item: item, ConditionExpression: 'attribute_not_exists(pk)' } },
             { Put: { TableName: this.tableName, Item: this.pointerItem(pointer) } },
+            // Only for a live account: account deletion removes the profile last, so nothing (and no
+            // destination name) is written back into a deleted user's partition.
+            {
+              ConditionCheck: {
+                TableName: this.tableName,
+                Key: { pk: tableKeys.userPk(userId), sk: tableKeys.profileSk() },
+                ConditionExpression: 'attribute_exists(pk)',
+              },
+            },
           ],
         }),
       )
