@@ -22,11 +22,15 @@ const doc = (name: string | null = 'Trip', destinations: Destination[] = []) => 
 let repo: MemoryTripRepository
 let clock: FixedClock
 let uc: TripUseCases
+/** Each reschedule mark, with the repository calls made before it. */
+let marks: { userIds: string[]; callsBefore: string[] }[]
 
 beforeEach(() => {
   repo = new MemoryTripRepository()
   clock = new FixedClock()
-  uc = createTripUseCases({ trips: repo, clock, ids: new SequentialIds() })
+  marks = []
+  const reschedule = { mark: async (userIds: string[]) => void marks.push({ userIds, callsBefore: [...repo.calls] }) }
+  uc = createTripUseCases({ trips: repo, clock, ids: new SequentialIds(), reschedule })
 })
 
 async function caught(p: Promise<unknown>): Promise<unknown> {
@@ -204,5 +208,23 @@ describe('RenameTrip', () => {
     await expect(
       uc.renameTrip.execute({ userId: USER, tripId: 'missing', name: 'x', expectedRevision: 1 }),
     ).rejects.toThrow(NotFoundError)
+  })
+})
+
+describe('reminder rescheduling', () => {
+  it('marks the user before each write, so a crash after the write still reschedules', async () => {
+    const created = await uc.createTrip.execute({ userId: USER, input: doc() })
+    await uc.replaceTrip.execute({ userId: USER, tripId: created.id, expectedRevision: 1, input: doc('B') })
+    await uc.renameTrip.execute({ userId: USER, tripId: created.id, name: 'C' })
+    await uc.deleteTrip.execute({ userId: USER, tripId: created.id })
+    expect(marks.map((m) => m.userIds)).toEqual([[USER], [USER], [USER], [USER]])
+    expect(marks.map((m) => m.callsBefore.at(-1))).toEqual([undefined, 'getLatest', 'replace', 'rename'])
+  })
+
+  it('marks no one for a request refused before the write', async () => {
+    await caught(uc.createTrip.execute({ userId: USER, input: { ...doc(), schemaVersion: 99 } }))
+    await caught(uc.replaceTrip.execute({ userId: USER, tripId: 'x', expectedRevision: undefined, input: doc() }))
+    await caught(uc.replaceTrip.execute({ userId: USER, tripId: 'missing', expectedRevision: 1, input: doc() }))
+    expect(marks).toEqual([])
   })
 })

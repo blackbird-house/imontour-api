@@ -290,7 +290,14 @@ export function createMemoryHandlers(options: MemoryHandlersOptions = {}) {
     identityRepo,
     localVerifier: options.verifier,
   })
-  const tripUseCases = createTripUseCases({ trips, clock, ids: randomIds })
+  /** Users marked for reminder rescheduling, in order. */
+  const rescheduled: string[] = []
+  const tripUseCases = createTripUseCases({
+    trips,
+    clock,
+    ids: randomIds,
+    reschedule: { mark: async (userIds) => void rescheduled.push(...userIds) },
+  })
   const userUseCases = createUserUseCases({
     users: userRepo,
     identityAdmin: options.identityAdmin ?? { async deleteIdentity() {} },
@@ -325,5 +332,19 @@ export function createMemoryHandlers(options: MemoryHandlersOptions = {}) {
 
   const userIdFor = (subject: string) => identityRepo.resolveUserId({ issuer: ISSUER, subject })
 
-  return { handler, request, call, users, devices, trips, sent, pushState, push, userIdFor, identityRepo, exports }
+  return {
+    handler,
+    request,
+    call,
+    users,
+    devices,
+    trips,
+    sent,
+    pushState,
+    push,
+    userIdFor,
+    identityRepo,
+    exports,
+    rescheduled,
+  }
 }

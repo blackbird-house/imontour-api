@@ -1,6 +1,7 @@
 import { NotFoundError } from '../../domain/shared/errors.js'
 import { assertCurrentRevision, type Trip } from '../../domain/trips/Trip.js'
 import type { Clock } from '../ports/Clock.js'
+import type { RescheduleMarker } from '../push/ReminderLedger.js'
 import type { TripRepository } from './TripRepository.js'
 
 export type RenameTripInput = {
@@ -16,6 +17,7 @@ export class RenameTrip {
   constructor(
     private readonly trips: TripRepository,
     private readonly clock: Clock,
+    private readonly reschedule: RescheduleMarker,
   ) {}
 
   async execute({ userId, tripId, name, expectedRevision }: RenameTripInput): Promise<Trip> {
@@ -24,6 +26,7 @@ export class RenameTrip {
       if (!stored) throw new NotFoundError()
       assertCurrentRevision(stored, expectedRevision)
     }
+    await this.reschedule.mark([userId])
     const trip = await this.trips.rename(userId, tripId, name, this.clock.now(), expectedRevision)
     if (!trip) throw new NotFoundError()
     return trip

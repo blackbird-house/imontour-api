@@ -1,5 +1,6 @@
 import type { Clock } from '../ports/Clock.js'
 import type { IdGenerator } from '../ports/IdGenerator.js'
+import type { RescheduleMarker } from '../push/ReminderLedger.js'
 import { CreateTrip } from './CreateTrip.js'
 import { DeleteTrip } from './DeleteTrip.js'
 import { GetTrip } from './GetTrip.js'
@@ -18,14 +19,20 @@ export type TripUseCases = {
   deleteTrip: DeleteTrip
 }
 
-export function createTripUseCases(deps: { trips: TripRepository; clock: Clock; ids: IdGenerator }): TripUseCases {
-  const { trips, clock, ids } = deps
+export function createTripUseCases(deps: {
+  trips: TripRepository
+  clock: Clock
+  ids: IdGenerator
+  /** Marks the user's push reminders for recomputing on every trip write (docs/push/decisions.md, decision 2). */
+  reschedule: RescheduleMarker
+}): TripUseCases {
+  const { trips, clock, ids, reschedule } = deps
   return {
     listTrips: new ListTrips(trips),
     getTrip: new GetTrip(trips),
-    createTrip: new CreateTrip(trips, clock, ids),
-    replaceTrip: new ReplaceTrip(trips, clock),
-    renameTrip: new RenameTrip(trips, clock),
-    deleteTrip: new DeleteTrip(trips),
+    createTrip: new CreateTrip(trips, clock, ids, reschedule),
+    replaceTrip: new ReplaceTrip(trips, clock, reschedule),
+    renameTrip: new RenameTrip(trips, clock, reschedule),
+    deleteTrip: new DeleteTrip(trips, reschedule),
   }
 }

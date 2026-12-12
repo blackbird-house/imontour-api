@@ -44,6 +44,13 @@ The one thing that would cost money is outgrowing the provisioned capacity, whic
 - **Check first, in dev:** the projects are on the new AWS experience's Free plan (checked 2026-12-11 on dev: `FREE`, `ACTIVE`). Amazon EventBridge is on its list of Free plan services, but the list does not name Scheduler separately. If the managed SCP refuses `scheduler:*`, use an EventBridge rule with the same cron expression and a Lambda permission instead: also $0, and no extra role.
 - `scripts/aws-guardrails.sh`: an alarm on tick errors next to the existing ones.
 
+**As built in task 7 (2026-12-12):**
+
+- The schedule is SAM's `ScheduleV2` event with `PermissionsBoundary` set to the function boundary, so the role SAM creates carries it; no hand-declared role was needed. It never retries, and the function's async invocations don't either (`MaximumRetryAttempts: 0` on both): the next tick carries on, and a retry would only overlap it.
+- The pacing rates are `TickRead`/`TickWrite` in `template.yaml`'s `StageSettings` (half of each table's capacity: 2.5/2.5 in dev and staging, 7.5/7.5 in prod), passed as `TICK_READ_UNITS_PER_SECOND` and `TICK_WRITE_UNITS_PER_SECOND`. Every table call of the tick counts, the device and trip reads included.
+- No new alarm: `infra/aws/guardrails.yaml`'s `LambdaErrors` alarm is account-wide (no function dimension), so it already fires on a failed tick, and another alarm would go past the 10 free ones (prod 6, dev 2, staging 2).
+- The order to deploy: the owner redeploys `bootstrap.yaml` in the project first, then the app stack. The Scheduler check above still comes first, in dev.
+
 None of this adds spend.
 
 ## 2. The reminder ledger: exactly once, and an edit replaces
