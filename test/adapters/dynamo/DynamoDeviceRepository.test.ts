@@ -103,6 +103,16 @@ describe('DynamoDeviceRepository retention (90 days by TTL)', () => {
     expect(db.get({ pk: 'USER#user-1', sk: 'DEVICE#install-1' })).toBeDefined()
   })
 
+  it('keeps a device written before retention (no expiresAt) live until its next upsert', async () => {
+    const db = new FakeDynamo()
+    const clock = new FixedClock()
+    const repo = new DynamoDeviceRepository(db.client, TABLE, clock)
+    await repo.upsert('user-1', 'install-1', input)
+    delete db.get({ pk: 'USER#user-1', sk: 'DEVICE#install-1' })!.expiresAt
+    clock.advance(365 * DAY)
+    expect(await repo.get('user-1', 'install-1')).not.toBeNull()
+  })
+
   it('does not count expired devices toward the cap, and a returning install starts afresh', async () => {
     const db = new FakeDynamo()
     const clock = new FixedClock()

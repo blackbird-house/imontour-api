@@ -81,6 +81,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
   }
 
   async remove(userId: string, installId: string, ifToken?: string): Promise<void> {
+    // An expired device that TTL has not deleted yet is still stored, so it is deleted here like any other.
     const device = this.deviceKey(userId, installId)
     try {
       await this.db.send(

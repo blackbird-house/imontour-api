@@ -215,6 +215,57 @@ describe('DynamoUserRepository.remove', () => {
     expect(db.all()).toEqual([])
   })
 
+  it("leaves another account's install owner item alone when its own device has expired (TTL race)", async () => {
+    const userId = await seedUser('sub-7', 0)
+    // A's device expired (this test's clock starts at 0); TTL already deleted its owner item, and
+    // account B then registered the same install, so the owner item now names B.
+    await db.client.send(
+      new PutCommand({
+        TableName: TABLE,
+        Item: {
+          pk: tableKeys.userPk(userId),
+          sk: tableKeys.deviceSk('install-x'),
+          installId: 'install-x',
+          expiresAt: 0,
+        },
+      }),
+    )
+    const bOwner = {
+      pk: tableKeys.installPk('install-x'),
+      sk: tableKeys.ownerSk(),
+      userId: 'user-b',
+      expiresAt: 999_999,
+    }
+    await db.client.send(new PutCommand({ TableName: TABLE, Item: bOwner }))
+
+    await users.remove(userId)
+
+    expect(db.all()).toEqual([bOwner])
+  })
+
+  it('still removes the owner item of a device that has not expired, or that predates retention', async () => {
+    const userId = await seedUser('sub-8', 0)
+    for (const [installId, expiresAt] of [
+      ['live', 999_999],
+      ['legacy', undefined],
+    ] as const) {
+      await db.client.send(
+        new PutCommand({
+          TableName: TABLE,
+          Item: { pk: tableKeys.userPk(userId), sk: tableKeys.deviceSk(installId), installId, expiresAt },
+        }),
+      )
+      await db.client.send(
+        new PutCommand({
+          TableName: TABLE,
+          Item: { pk: tableKeys.installPk(installId), sk: tableKeys.ownerSk(), userId },
+        }),
+      )
+    }
+    await users.remove(userId)
+    expect(db.all()).toEqual([])
+  })
+
   describe('partial failure across several batches', () => {
     const DEVICES = 30 // 30 devices + 30 install owners = 60 items in batches of 25, then the transaction
 
