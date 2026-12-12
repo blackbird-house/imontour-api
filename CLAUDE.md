@@ -36,7 +36,17 @@ Everything there applies here. This file only adds what is specific to this repo
 
 - **Three long-lived branches.** The flow is `develop` → `staging` → `main`, not `develop` → `main`. Promotions (`develop` into `staging`, `staging` into `main`) are the user's, by PR with a merge commit. Autopilot never targets `staging` or `main`.
 - **Never commit on `develop`, `staging`, `main` or an `epic/*` branch, not even locally.** Before the first edit of any task, run `git branch --show-current`, and branch first if it names one of those. Check again before every commit. Name the branch in every report about commits, read from `git branch --show-current`, never from memory.
-- **Every pushed branch has a PR, opened ready for review, never as a draft, except an epic** (the user's call, 2026-12-11). An epic branch gets no PR while it has open tasks: open `epic/<tag>` into `develop` only when its last task has merged, with the full test run, SHA and evidence in the body, and tell the user it is ready. Until then, track what is left in Task Master, not in a PR.
+- **Every pushed task or chore branch has a PR, opened ready for review, never as a draft** (the user's call, 2026-12-11). Epic branches follow the epic rule here. An epic branch gets no PR while work is left: open `epic/<tag>` into `develop` only when the epic is **complete and working** (the user's rule, 2026-12-12; agreement section 2), with the full test run, SHA and evidence in the body, and tell the user it is ready. Until then, track what is left in Task Master, not in a PR.
+  - **Complete:** every task of the tag is merged into the epic. A deferred task may stay out only if it waits on something only the user or an outside party (a vendor, another repo or team, such as the app team) can supply and the epic works without it; the PR lists each one with what it waits on.
+  - **Working:** with the latest `develop` merged in, `npm run build`, the static checks and `npm test` pass on the head SHA, and the evidence shows the feature working. Never ask to merge a broken epic: if it breaks after the PR is open, fix it on a `fix/` branch from the epic, or mark the PR draft and say why until it is green again. Whenever the epic head moves (a `develop` merge, a fix), re-run and update the test run, SHA and evidence in the PR body.
+
+### Pull request descriptions
+
+Every PR for a tagged task, and every epic PR, has a `## Progress` section right after the summary (the user's rule, 2026-12-12), so the owner can follow the epic while approving:
+
+- `npm run -s pr:progress -- <tag> --current <id>[,<id>]` prints it from `.taskmaster/tasks/tasks.json`: every task of the tag with its subtasks, done ones checked, the PR's own task(s) checked and marked "← this PR", and in-progress or deferred ones noted. An epic PR leaves out `--current`; every task is checked except the deferred ones the epic rule lets stay out.
+- Refresh it before merging (`gh pr edit <n> --body-file ...`), since other tasks may have merged meanwhile; set a task `done` in Task Master when its PR merges, so the list stays true.
+- Untagged chores and Dependabot PRs write "Untagged chore." instead.
 
 ## Project overview
 
@@ -47,7 +57,7 @@ The HTTP API behind the Imontour iOS app (trips, users, auth, push; chat and fol
 - `serverless`: phases 0–3 merged into `develop` (#47): Postgres and Vercel removed, `template.yaml` as the deployment source, the routes on the Lambda HTTP kit with one composition root (`src/handlers/`), Hono gone, and an architecture test enforcing the layers. Phase 4 is done on `epic/serverless`: local development on DynamoDB Local (`npm run local`, #60). Indexes are decided ([ADR 0002](docs/adr/0002-dynamodb-sort-orders.md)) and built: `lsi1` is in `template.yaml` (`serverless/8`, #67), trips list newest first through it (`serverless/4.8`, #68), and users are found by email through the `EMAIL#` lookup item (`serverless/4.9`, #66), so phase 3 (`serverless/4`) is done. Left: the first dev deploy and its check (`serverless/6`), then CI deploys and docs (`serverless/7`).
 - `native-social-sign-in` (epic): tasks 1–7 merged into the epic. Left: the owner's Apple and Google setup (8), the dev deploy and device test (9), and session handling with the app team (10).
 - `push`: stage 1 (devices, APNs, test push) is merged and runs on DynamoDB. Stages 2–3 (the reminder scheduler, retention, announcements) are specified.
-- `chat`, `follow`: open questions answered (`docs/chat/decisions.md`, `docs/follow/decisions.md`); `chat/1` and `follow/1` stay in progress until the reply is confirmed with the app team and the questions left open (chat 2: scanning and the illegal-content process; follow 4: the invite-link domain) are settled. The other tasks are rewritten for DynamoDB (single table with the `lsi1` index, S3 for media, AppSync Events for live events); the index and capacity questions are settled by ADRs 0002 and 0003; the bucket, AppSync and the other choices listed in #59 are still owner decisions.
+- `chat`, `follow`: open questions answered (`docs/chat/decisions.md`, `docs/follow/decisions.md`); Every open question was settled or parked on 2026-12-12 (chat 2: `person` reports gain an optional `context` and the reasons gain `impersonation` (#65), no upload scanning at launch, evidence kept 180 days pending the lawyer, the support address parked with the domain; follow 4: invite links on the product's root domain via S3 + CloudFront, the domain itself parked). `chat/1` and `follow/1` stay in progress until the app team confirms the replies. The other tasks are rewritten for DynamoDB (single table with the `lsi1` index, S3 for media, AppSync Events for live events); the index and capacity questions are settled by ADRs 0002 and 0003; the bucket, AppSync and the other choices listed in #59 are still owner decisions.
 
 ## Documentation discovery
 
@@ -66,6 +76,7 @@ npm run dynamo:up        # DynamoDB Local (docker) + table; then `npm run local`
 npm run lint && npm run format:check
 npm test                 # full unit/integration suite (once per epic)
 npm run openapi:check && npm run collection:check && npm run legal:check
+npm run -s pr:progress -- <tag> --current <id>   # the Progress checklist for a PR body
 scripts/claim-task.sh list        # who holds which task (claim, release, check; --self-test)
 scripts/autopilot.sh status       # paused or running, and the ledger (pause, resume, check, record, done; --self-test)
 scripts/resource-lock.sh status   # the shared-resource lock (run -- <command>; --self-test)
@@ -104,6 +115,21 @@ The layers and their import rules are in [`docs/architecture/layering.md`](docs/
 ## Git workflow
 
 Per the working agreement, with the overrides above. Commit scopes are module names: `trips`, `users`, `auth`, `push`, `devices`, `infra`, `http`, `contract`, `legal`, `taskmaster`, `docs`.
+
+## Versioning
+
+Agreement section 8 applies; this is how it looks here.
+
+- **API:** every path starts with `/v1`. Change the contract additively; a breaking change (as the agreement defines it) is on the stop list, needs an ADR, and ships as `/v2` beside `/v1` with `Deprecation` and `Sunset` headers on the old routes, kept until the minimum supported iOS app version no longer calls them. Open strings (`color`, `place.type`, `timing.mode`) and new response fields are additive by contract: clients ignore what they don't know.
+- **Contract version:** `info.version` in `openapi.yaml` is the `package.json` version (`src/openapi.ts` reads it), so only the release PR bumps it, never a task: an additive API change is a `feat` (minor), a breaking one is major and comes with `/v2`.
+- **Releases (release-please):** `.github/workflows/release-please.yml` runs on every push to `main` and keeps one release PR open against `main` (`chore(main): release x.y.z`). It sums up the Conventional Commits merged since the last release, takes the highest bump, and sets `package.json`, `package-lock.json`, `.release-please-manifest.json` and `CHANGELOG.md`. The owner merges it; that tags `vX.Y.Z` and creates the GitHub release, then `main` is merged back into `develop`. Claude never merges or edits it.
+  - **The PR title decides the bump** (task PRs are squash-merged, so the title is the commit): `fix` patch, `feat` minor, `!` after the type or a `BREAKING CHANGE:` footer major (minor while below `1.0.0`, see below); `refactor`, `test`, `docs`, `chore`, `build`, `ci` release nothing and stay out of the changelog. Pick `feat` for anything a client can see or use. A one-commit PR keeps its commit title, so that commit's type counts.
+  - Below `1.0.0` a breaking change bumps the minor (`bump-minor-pre-major`). `1.0.0`, or any forced version, comes from a `Release-As: x.y.z` footer, on the owner's word.
+  - Config: `release-please-config.json` (changelog sections, `bootstrap-sha` at the `v0.1.0` commit) and `.release-please-manifest.json` (the current version; only release-please changes it).
+  - It needs the repo setting "Allow GitHub Actions to create and approve pull requests". Its PR is opened with the workflow token, so CI does not run on it: it only changes versions and the changelog.
+- **Trip documents:** `schemaVersion` (an integer, only `1` today) versions the stored and wire trip format, apart from the path version.
+- **Dependencies:** exact versions in `package.json` (`.npmrc` has `save-exact=true`), `package-lock.json` committed, CI runs `npm ci`. `.nvmrc` holds the exact Node version and CI reads it; it stays on the Lambda `nodejs22.x` major. npm is pinned in `packageManager`. Actions in `.github/workflows/` are pinned by commit SHA with the tag in a comment.
+- **Updates:** Dependabot (`.github/dependabot.yml`) opens weekly PRs into `develop` for npm and GitHub Actions: minor and patch grouped, majors alone. They are chores through the merge gate; their `dependabot/...` branch names are an accepted exception to `<type>/<task-id>-<slug>`. Security updates ignore `target-branch` and open against `main`: retarget each to `develop` (`gh pr edit <n> --base develop`) before anything else, never merge one into `main`. A Node major or Lambda runtime change is a task of its own and touches `template.yaml`, so it is on the stop list.
 
 ## AWS: $10/month spend cap
 

@@ -42,11 +42,19 @@ Each decision gives the reason and the option we rejected. **Owner** marks a dec
 
 ## 4. Invite-link domain
 
-**Still open (Owner).** The domain for `https://<domain>/@{handle}` and who serves `apple-app-site-association` are decided later, together with the API's own domain (backlog). Only the app's `follow/13` waits for it, and it can follow the rest. When it is decided, its hosting cost gets checked against the $10 cap first; a static file on S3 behind CloudFront is expected to be free at our traffic.
+**Decision (2026-12-12): invite links live on the product's root domain, served as static files from S3 behind CloudFront.** The domain itself is still open (Owner) and is chosen and bought together with the API's own domain ([backlog #1](../backlog.md)), before the first TestFlight build.
+
+- Links are `https://<domain>/@{handle}`. The API moves to `api.<domain>`, and the support address is `support@<domain>` ([chat decision 2](../chat/decisions.md#2-moderation-and-legal-duties)).
+- `/.well-known/apple-app-site-association` and a small fallback page for `/@{handle}` (open in the app, or get it from the App Store) are static files in an S3 bucket behind CloudFront, deployed with the infrastructure. The fallback page does not look the handle up, so it shows nothing about the person.
+- Only the app's `follow/13` waits for the domain; it can follow the rest.
+
+**Why.** Short links on the domain people know, which keep working when the API is down or moves. At our traffic, S3 and CloudFront stay inside the free tier, so nothing is added against the $10 cap; check this when it is built.
+
+**Rejected.** The API serving the file and the links on its own domain, as it does `/privacy` and `/terms`: nothing new to run, but the links would read `api.<domain>/@handle`, and opening one would depend on the API being up.
 
 ## 5. Moderation and legal duties
 
-**Decision: the same as chat,** see [chat decision 2](../chat/decisions.md#2-moderation-and-legal-duties): the owner (Felipe) reviews reported profiles, bios and avatars, is the published contact through a support email, and aims to act within 24 hours. Reports use chat's `POST /v1/chat/reports` with `target: { type: "person", personId }`, which covers a profile's handle, bio and avatar. Handle reservation and impersonation review are done by the owner through the admin API.
+**Decision: the same as chat,** see [chat decision 2](../chat/decisions.md#2-moderation-and-legal-duties): the owner (Felipe) reviews reported profiles, bios and avatars, is the published contact through a support email, and aims to act within 24 hours. Reports use chat's `POST /v1/chat/reports` with `target: { type: "person", personId, context: "profile" }`, which covers a profile's handle, bio and avatar. `context` is optional and only says where the report came from; the reasons are chat's closed list, which gains `impersonation` (settled 2026-12-12 in answer to [#65](https://github.com/blackbird-house/imontour-api/issues/65); details in [chat decision 2](../chat/decisions.md#2-moderation-and-legal-duties)). Handle reservation and impersonation review are done by the owner through the admin API.
 
 ## 6. Search
 
