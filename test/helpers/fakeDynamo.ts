@@ -11,14 +11,46 @@
  */
 
 import { BatchWriteItemCommand } from '@aws-sdk/client-dynamodb'
-import { GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
+import {
+  DeleteCommand,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  ScanCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
 import type { DynamoDb } from '../../src/adapters/dynamo/client.js'
+import { applyUpdate, evaluateCondition } from './dynamoExpressions.js'
 
 type Item = Record<string, unknown> & { pk: string; sk: string }
 type Key = { pk: string; sk: string }
 
 const keyOf = (k: Key) => `${k.pk}\u0000${k.sk}`
+
+type Expr = {
+  ConditionExpression?: string
+  ExpressionAttributeNames?: Record<string, string>
+  ExpressionAttributeValues?: Record<string, unknown>
+}
+
+const conditionFailed = () =>
+  Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' })
+
+/** Roughly what DynamoDB would charge, so pacing code has something to count: reads per item, writes 1 each. */
+function consumed(input: Record<string, unknown>, read: number, write: number) {
+  if (!input.ReturnConsumedCapacity) return {}
+  const units = read + write
+  return {
+    ConsumedCapacity: {
+      TableName: input.TableName,
+      CapacityUnits: units,
+      ReadCapacityUnits: read || undefined,
+      WriteCapacityUnits: write || undefined,
+    },
+  }
+}
 
 class CancelledError extends Error {
   override name = 'TransactionCanceledException'
@@ -60,14 +92,29 @@ export class FakeDynamo {
 
     if (command instanceof GetCommand) {
       const item = this.get(input.Key as Key)
-      return { Item: item ? structuredClone(item) : undefined }
+      return { Item: item ? structuredClone(item) : undefined, ...consumed(input, input.ConsistentRead ? 1 : 0.5, 0) }
     }
     if (command instanceof PutCommand) {
-      if (input.ConditionExpression === 'attribute_not_exists(pk)' && this.items.has(keyOf(input.Item as Item))) {
-        throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' })
-      }
+      if (!this.meets(input as Expr, this.get(input.Item as Item))) throw conditionFailed()
       this.items.set(keyOf(input.Item as Item), structuredClone(input.Item as Item))
-      return {}
+      return consumed(input, 0, 1)
+    }
+    if (command instanceof UpdateCommand) {
+      const key = input.Key as Key
+      const existing = this.get(key)
+      if (!this.meets(input as Expr, existing)) throw conditionFailed()
+      const updated = this.updated(input, existing)
+      this.items.set(keyOf(key), updated)
+      return {
+        ...(input.ReturnValues === 'ALL_NEW' ? { Attributes: structuredClone(updated) } : {}),
+        ...consumed(input, 0, 1),
+      }
+    }
+    if (command instanceof DeleteCommand) {
+      const key = input.Key as Key
+      if (!this.meets(input as Expr, this.get(key))) throw conditionFailed()
+      this.items.delete(keyOf(key))
+      return consumed(input, 0, 1)
     }
     if (command instanceof QueryCommand) {
       const values = input.ExpressionAttributeValues as Record<string, string>
@@ -82,9 +129,14 @@ export class FakeDynamo {
         items = this.all()
           .filter((i) => i.pk === values[':pk'] && i.sk.startsWith(values[':prefix']!))
           .sort((a, b) => a.sk.localeCompare(b.sk))
+      } else if (!input.IndexName && input.KeyConditionExpression === 'pk = :pk AND sk BETWEEN :from AND :to') {
+        items = this.all()
+          .filter((i) => i.pk === values[':pk'] && i.sk >= values[':from']! && i.sk <= values[':to']!)
+          .sort((a, b) => a.sk.localeCompare(b.sk))
       } else {
         throw new Error('FakeDynamo: unsupported query')
       }
+      const readUnits = (n: number) => consumed(input, Math.max(0.5, n * 0.5) * (input.ConsistentRead ? 2 : 1), 0)
       // Like DynamoDB: start after ExclusiveStartKey and stop once Limit (or the per-read cap, or pageSize) items
       // are read, then report the key of the last item read as LastEvaluatedKey, even when nothing is
       // left after it (an exact fit still gets one).
@@ -97,9 +149,13 @@ export class FakeDynamo {
       if (cap !== undefined && items.length >= cap) {
         const read = items.slice(0, cap)
         const last = read[read.length - 1]!
-        return { Items: read.map((i) => structuredClone(i)), LastEvaluatedKey: { pk: last.pk, sk: last.sk } }
+        return {
+          Items: read.map((i) => structuredClone(i)),
+          LastEvaluatedKey: { pk: last.pk, sk: last.sk },
+          ...readUnits(read.length),
+        }
       }
-      return { Items: items.map((i) => structuredClone(i)) }
+      return { Items: items.map((i) => structuredClone(i)), ...readUnits(items.length) }
     }
     if (command instanceof ScanCommand) {
       // Only the admin export's filters: `pk = :pk`, and `sk = :sk AND email = :email`.
@@ -134,21 +190,50 @@ export class FakeDynamo {
     return { page, lastKey: more ? { pk: page.at(-1)!.pk, sk: page.at(-1)!.sk } : undefined }
   }
 
+  private meets(expr: Expr, item: Item | undefined): boolean {
+    if (!expr.ConditionExpression) return true
+    return evaluateCondition(
+      expr.ConditionExpression,
+      item,
+      expr.ExpressionAttributeNames,
+      expr.ExpressionAttributeValues,
+    )
+  }
+
+  private updated(input: Record<string, unknown>, existing: Item | undefined): Item {
+    const key = input.Key as Key
+    return applyUpdate(
+      input.UpdateExpression as string,
+      existing ?? { pk: key.pk, sk: key.sk },
+      input.ExpressionAttributeNames as Record<string, string> | undefined,
+      input.ExpressionAttributeValues as Record<string, unknown> | undefined,
+    ) as Item
+  }
+
   private transact(input: Record<string, unknown>) {
-    type Op = { Put?: { Item: Item; ConditionExpression?: string }; Delete?: { Key: Key } }
+    type Op = {
+      Put?: Expr & { Item: Item }
+      Delete?: Expr & { Key: Key }
+      Update?: Expr & { Key: Key; UpdateExpression: string }
+      ConditionCheck?: Expr & { Key: Key }
+    }
     const ops = input.TransactItems as Op[]
     const reasons = ops.map((op) => {
-      const condition = op.Put?.ConditionExpression
-      if (!condition) return { Code: 'None' }
-      if (condition !== 'attribute_not_exists(pk)') throw new Error(`FakeDynamo: unsupported condition ${condition}`)
-      return this.items.has(keyOf(op.Put!.Item)) ? { Code: 'ConditionalCheckFailed' } : { Code: 'None' }
+      const target = op.Put ?? op.Delete ?? op.Update ?? op.ConditionCheck
+      if (!target) throw new Error('FakeDynamo: unsupported transaction item')
+      const key = op.Put ? op.Put.Item : (target as { Key: Key }).Key
+      return this.meets(target, this.get(key)) ? { Code: 'None' } : { Code: 'ConditionalCheckFailed' }
     })
     if (reasons.some((r) => r.Code !== 'None')) throw new CancelledError(reasons)
     for (const op of ops) {
       if (op.Put) this.items.set(keyOf(op.Put.Item), structuredClone(op.Put.Item))
       else if (op.Delete) this.items.delete(keyOf(op.Delete.Key))
-      else throw new Error('FakeDynamo: unsupported transaction item')
+      else if (op.Update)
+        this.items.set(keyOf(op.Update.Key), this.updated(op.Update as never, this.get(op.Update.Key)))
     }
-    return {}
+    if (!input.ReturnConsumedCapacity) return {}
+    return {
+      ConsumedCapacity: [{ TableName: 'table', CapacityUnits: ops.length * 2, WriteCapacityUnits: ops.length * 2 }],
+    }
   }
 }

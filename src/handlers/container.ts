@@ -18,6 +18,7 @@ import { createDynamoClient, type DynamoDb } from '../adapters/dynamo/client.js'
 import { DynamoDeviceRepository } from '../adapters/dynamo/DynamoDeviceRepository.js'
 import { DynamoHealthCheck } from '../adapters/dynamo/DynamoHealthCheck.js'
 import { DynamoIdentityRepository } from '../adapters/dynamo/DynamoIdentityRepository.js'
+import { DynamoReminderLedger, meteredDynamo } from '../adapters/dynamo/DynamoReminderLedger.js'
 import { DynamoTripRepository } from '../adapters/dynamo/DynamoTripRepository.js'
 import { DynamoUserExportReader } from '../adapters/dynamo/DynamoUserExportReader.js'
 import { DynamoUserRepository } from '../adapters/dynamo/DynamoUserRepository.js'
@@ -32,13 +33,18 @@ import { meRoutes } from '../adapters/http/routes/me.js'
 import { tripRoutes } from '../adapters/http/routes/trips.js'
 import { createApnsSender } from '../adapters/push/ApnsSender.js'
 import { SsmSecretSource } from '../adapters/ssm/SsmSecretSource.js'
+import { CapacityPacer } from '../adapters/system/CapacityPacer.js'
 import { randomIds } from '../adapters/system/randomIds.js'
+import { sha256ReminderIds } from '../adapters/system/sha256ReminderIds.js'
 import { systemClock } from '../adapters/system/systemClock.js'
 import { ExportUserData } from '../application/admin/ExportUserData.js'
 import type { Clock } from '../application/ports/Clock.js'
 import type { IdGenerator } from '../application/ports/IdGenerator.js'
 import type { PushSender } from '../application/ports/PushSender.js'
 import type { SecretSource } from '../application/ports/SecretSource.js'
+import { RescheduleMarkedUsers } from '../application/push/RescheduleMarkedUsers.js'
+import { RunPushTick, type TickReport } from '../application/push/RunPushTick.js'
+import { SendDueReminders } from '../application/push/SendDueReminders.js'
 import { createTripUseCases } from '../application/trips/TripUseCases.js'
 import { createUserUseCases } from '../application/users/UserUseCases.js'
 import { ConfigError, loadConfig, type ApnsEnvConfig, type AppConfig } from '../env.js'
@@ -51,6 +57,14 @@ export const USERS_SECRETS = {
   'apple/key-id': 'APPLE_KEY_ID',
   'apple/private-key': 'APPLE_PRIVATE_KEY',
   'apple/client-id': 'APPLE_CLIENT_ID',
+  'apns/team-id': 'APNS_TEAM_ID',
+  'apns/key-id': 'APNS_KEY_ID',
+  'apns/private-key': 'APNS_PRIVATE_KEY',
+  'apns/topics': 'APNS_TOPICS',
+} as const
+
+/** Secrets the push tick reads: only APNs. */
+export const PUSH_TICK_SECRETS = {
   'apns/team-id': 'APNS_TEAM_ID',
   'apns/key-id': 'APNS_KEY_ID',
   'apns/private-key': 'APNS_PRIVATE_KEY',
@@ -114,10 +128,12 @@ function authenticatorFor(config: AppConfig, db: DynamoDb, options: ContainerOpt
 export async function createTripsRoutes(env: Env, options: ContainerOptions = {}): Promise<RouteTable> {
   const config = await loadFunctionConfig(env)
   const db = dynamo(options)
+  const clock = options.clock ?? systemClock
   const trips = createTripUseCases({
     trips: new DynamoTripRepository(db, config.dynamoTable),
-    clock: options.clock ?? systemClock,
+    clock,
     ids: options.ids ?? randomIds,
+    reschedule: new DynamoReminderLedger(db, config.dynamoTable, { clock }),
   })
   return tripRoutes({ trips, authenticate: authenticatorFor(config, db, options) })
 }
@@ -170,6 +186,54 @@ export async function createAdminRoutes(env: Env, options: ContainerOptions = {}
     options.clock ?? systemClock,
   )
   return adminRoutes({ exportUserData, apiKey: config.adminApiKey })
+}
+
+/** The tick stops starting work this long after it began; its Lambda timeout (template.yaml) leaves room to finish. */
+export const PUSH_TICK_WORK_MS = 45_000
+
+/** A positive number of capacity units per second from the environment. */
+function unitsPerSecond(env: Env, name: string): number {
+  const n = Number(env[name])
+  if (!Number.isFinite(n) || n <= 0)
+    throw new ConfigError(`${name}: must be a positive number of capacity units per second`)
+  return n
+}
+
+/**
+ * PushTickFunction (docs/push/decisions.md, decision 1): built once per cold start; each call runs one tick with a
+ * fresh pacer. Every table call of the tick, the device and trip reads included, counts against
+ * `TICK_READ_UNITS_PER_SECOND` and `TICK_WRITE_UNITS_PER_SECOND` (half the table's provisioned capacity). Without
+ * APNs credentials it still keeps the ledger and sends nothing.
+ */
+export async function createPushTick(env: Env, options: ContainerOptions = {}): Promise<() => Promise<TickReport>> {
+  const config = await loadFunctionConfig(env, PUSH_TICK_SECRETS, options.secrets)
+  const readPerSecond = unitsPerSecond(env, 'TICK_READ_UNITS_PER_SECOND')
+  const writePerSecond = unitsPerSecond(env, 'TICK_WRITE_UNITS_PER_SECOND')
+  const db = dynamo(options)
+  const clock = options.clock ?? systemClock
+  const sender = config.apns ? (options.pushSender ?? createApnsSender)(config.apns) : null
+
+  return () => {
+    const pacer = new CapacityPacer({
+      clock,
+      readPerSecond,
+      writePerSecond,
+      deadline: new Date(clock.now().getTime() + PUSH_TICK_WORK_MS),
+    })
+    const metered = meteredDynamo(db, pacer.record)
+    const ledger = new DynamoReminderLedger(metered, config.dynamoTable, { clock })
+    const send = sender
+      ? new SendDueReminders(
+          ledger,
+          new DynamoDeviceRepository(metered, config.dynamoTable, clock),
+          new DynamoTripRepository(metered, config.dynamoTable),
+          sender,
+          clock,
+          pacer,
+        )
+      : null
+    return new RunPushTick(new RescheduleMarkedUsers(ledger, sha256ReminderIds, clock, pacer), send).execute()
+  }
 }
 
 /** Each HTTP function's route table, by its logical id in template.yaml (the contract test compares the two). */

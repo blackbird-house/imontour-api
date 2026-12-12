@@ -1,4 +1,5 @@
 import type { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider'
+import { PutCommand } from '@aws-sdk/lib-dynamodb'
 import { SignJWT } from 'jose'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineRoutes, type HttpHandler } from '../../src/adapters/http/handler.js'
@@ -8,10 +9,12 @@ import {
   ADMIN_SECRETS,
   coldStart,
   createAdminRoutes,
+  createPushTick,
   createSystemRoutes,
   createTripsRoutes,
   createUsersRoutes,
   loadFunctionConfig,
+  PUSH_TICK_SECRETS,
   USERS_SECRETS,
   type ContainerOptions,
   type Env,
@@ -282,5 +285,47 @@ describe('coldStart', () => {
     t += 10_000
     await handler(eventFor('GET', '/v1/health'))
     expect(build).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('createPushTick', () => {
+  const TICK_ENV = { ...LOCAL, TICK_READ_UNITS_PER_SECOND: '2.5', TICK_WRITE_UNITS_PER_SECOND: '2.5' }
+
+  it('refuses to start without its capacity rates', async () => {
+    await expect(createPushTick(LOCAL, { db: new FakeDynamo().client })).rejects.toThrow(ConfigError)
+    await expect(
+      createPushTick({ ...TICK_ENV, TICK_WRITE_UNITS_PER_SECOND: '0' }, { db: new FakeDynamo().client }),
+    ).rejects.toThrow(/TICK_WRITE_UNITS_PER_SECOND/)
+  })
+
+  it('keeps the ledger and sends nothing without APNs credentials', async () => {
+    const fake = new FakeDynamo()
+    const tick = await createPushTick(TICK_ENV, { db: fake.client })
+    await fake.client.send(
+      new PutCommand({
+        TableName: 'imontour-local',
+        Item: { pk: 'RESCHEDULE', sk: 'USER#u1', userId: 'u1', markedAt: 'm' },
+      }),
+    )
+    const report = await tick()
+    expect(report.send).toBeNull()
+    expect(report.reschedule).toMatchObject({ users: 1, finished: true })
+    expect(fake.all().filter((i) => i.pk === 'RESCHEDULE')).toEqual([])
+  })
+
+  it('reads only the APNs secrets when deployed', async () => {
+    const { source, asked } = secretsOf({})
+    await createPushTick(
+      { ...DEPLOYED, TICK_READ_UNITS_PER_SECOND: '2.5', TICK_WRITE_UNITS_PER_SECOND: '2.5' },
+      {
+        db: new FakeDynamo().client,
+        secrets: source,
+      },
+    )
+    expect(asked.flat().sort()).toEqual(
+      Object.keys(PUSH_TICK_SECRETS)
+        .map((k) => `/imontour/dev/${k}`)
+        .sort(),
+    )
   })
 })

@@ -22,11 +22,15 @@ const doc = (name: string | null = 'Trip', destinations: Destination[] = []) => 
 let repo: MemoryTripRepository
 let clock: FixedClock
 let uc: TripUseCases
+/** Each reschedule mark, with the repository calls made before it. */
+let marks: { userIds: string[]; callsBefore: string[] }[]
 
 beforeEach(() => {
   repo = new MemoryTripRepository()
   clock = new FixedClock()
-  uc = createTripUseCases({ trips: repo, clock, ids: new SequentialIds() })
+  marks = []
+  const reschedule = { mark: async (userIds: string[]) => void marks.push({ userIds, callsBefore: [...repo.calls] }) }
+  uc = createTripUseCases({ trips: repo, clock, ids: new SequentialIds(), reschedule })
 })
 
 async function caught(p: Promise<unknown>): Promise<unknown> {
@@ -204,5 +208,49 @@ describe('RenameTrip', () => {
     await expect(
       uc.renameTrip.execute({ userId: USER, tripId: 'missing', name: 'x', expectedRevision: 1 }),
     ).rejects.toThrow(NotFoundError)
+  })
+})
+
+describe('reminder rescheduling', () => {
+  it('marks the user before each write and again after it', async () => {
+    // Before: a crash after the write still reschedules. After: a tick that read the old data between the first
+    // mark and the write cannot clear the reschedule this write needs.
+    const created = await uc.createTrip.execute({ userId: USER, input: doc() })
+    await uc.replaceTrip.execute({ userId: USER, tripId: created.id, expectedRevision: 1, input: doc('B') })
+    await uc.renameTrip.execute({ userId: USER, tripId: created.id, name: 'C' })
+    await uc.deleteTrip.execute({ userId: USER, tripId: created.id })
+    expect(marks.every((m) => m.userIds.length === 1 && m.userIds[0] === USER)).toBe(true)
+    expect(marks.map((m) => m.callsBefore.at(-1))).toEqual([
+      undefined,
+      'create',
+      'getLatest',
+      'replace',
+      'replace',
+      'rename',
+      'rename',
+      'remove',
+    ])
+  })
+
+  it('answers with the written trip even when the mark after the write fails', async () => {
+    let calls = 0
+    const reschedule = {
+      mark: async () => {
+        if (++calls % 2 === 0) throw new Error('throttled')
+      },
+    }
+    const flaky = createTripUseCases({ trips: repo, clock, ids: new SequentialIds(), reschedule })
+    const trip = await flaky.createTrip.execute({ userId: USER, input: doc('A') })
+    await expect(flaky.renameTrip.execute({ userId: USER, tripId: trip.id, name: 'B' })).resolves.toMatchObject({
+      name: 'B',
+    })
+    await expect(flaky.deleteTrip.execute({ userId: USER, tripId: trip.id })).resolves.toBeUndefined()
+  })
+
+  it('marks no one for a request refused before the write', async () => {
+    await caught(uc.createTrip.execute({ userId: USER, input: { ...doc(), schemaVersion: 99 } }))
+    await caught(uc.replaceTrip.execute({ userId: USER, tripId: 'x', expectedRevision: undefined, input: doc() }))
+    await caught(uc.replaceTrip.execute({ userId: USER, tripId: 'missing', expectedRevision: 1, input: doc() }))
+    expect(marks).toEqual([])
   })
 })

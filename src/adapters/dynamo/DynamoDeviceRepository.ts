@@ -6,7 +6,9 @@
  *   pk=INSTALL#<installId> sk=OWNER               which user holds this install, so a re-register by
  *                                                 another account can find and move the record
  *
- * Writes that touch both go through one transaction, with the owner item as an optimistic lock.
+ * Writes that touch both go through one transaction, with the owner item as an optimistic lock. Each write also puts
+ * the reschedule mark of every user it affects (pk=RESCHEDULE, see DynamoReminderLedger) in that transaction, so the
+ * push tick recomputes their reminders.
  */
 
 import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
@@ -16,6 +18,7 @@ import type { PushTarget } from '../../domain/devices/Push.js'
 import type { Clock } from '../../application/ports/Clock.js'
 import { systemClock } from '../system/systemClock.js'
 import { tableKeys, type DynamoDb } from './client.js'
+import { rescheduleMarkItem } from './DynamoReminderLedger.js'
 
 type DeviceItem = DeviceInput & {
   pk: string
@@ -90,6 +93,7 @@ export class DynamoDeviceRepository implements DeviceRepository {
                 ExpressionAttributeValues: { ':user': userId },
               },
             },
+            { Put: { TableName: this.tableName, Item: rescheduleMarkItem(userId, this.clock.now()) } },
           ],
         }),
       )
@@ -100,12 +104,19 @@ export class DynamoDeviceRepository implements DeviceRepository {
   }
 
   async getPushTarget(userId: string, installId: string): Promise<PushTarget | null> {
+    return (await this.get(userId, installId))?.target ?? null
+  }
+
+  async get(userId: string, installId: string): Promise<{ device: Device; target: PushTarget } | null> {
     const { Item } = await this.db.send(
       new GetCommand({ TableName: this.tableName, Key: this.deviceKey(userId, installId), ConsistentRead: true }),
     )
     if (!Item) return null
     const item = Item as DeviceItem
-    return { token: item.apnsToken, environment: item.apnsEnvironment, topic: item.bundleId }
+    return {
+      device: toDevice(item),
+      target: { token: item.apnsToken, environment: item.apnsEnvironment, topic: item.bundleId },
+    }
   }
 
   private async tryUpsert(userId: string, installId: string, input: DeviceInput): Promise<Device> {
@@ -150,8 +161,12 @@ export class DynamoDeviceRepository implements DeviceRepository {
       },
       { Put: { TableName: this.tableName, Item: item } },
     ]
+    transactItems.push({ Put: { TableName: this.tableName, Item: rescheduleMarkItem(userId, this.clock.now()) } })
     if (previousOwner && previousOwner !== userId) {
       transactItems.push({ Delete: { TableName: this.tableName, Key: this.deviceKey(previousOwner, installId) } })
+      transactItems.push({
+        Put: { TableName: this.tableName, Item: rescheduleMarkItem(previousOwner, this.clock.now()) },
+      })
     }
     for (const stale of await this.overflow(userId, installId)) {
       transactItems.push({ Delete: { TableName: this.tableName, Key: this.deviceKey(userId, stale) } })

@@ -8,10 +8,16 @@ export type PushTarget = {
   topic: string | null
 }
 
-export type PushMessage = {
-  title: string
-  body: string
+/** The alert text: literal, or the app's localization keys with their arguments (the app renders the words). */
+export type PushAlert = { title: string; body: string } | { titleLocKey: string; locKey: string; locArgs: string[] }
+
+export type PushMessage = PushAlert & {
+  /** The payload's top-level `kind`, which the app switches on. */
   kind: string
+  /** `aps.thread-id`: notifications with the same one are grouped. */
+  threadId?: string
+  /** Extra top-level payload keys (ids the app opens). Must not use `aps` or `kind`. */
+  data?: Record<string, string>
   collapseId?: string
   expiresAt?: Date
 }

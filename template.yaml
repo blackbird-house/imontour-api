@@ -36,22 +36,31 @@ Mappings:
   # in step.
   # API Gateway: stage throttling (requests per second, burst) so a runaway
   # client can't eat the $10/month cap.
+  # TickRead/TickWrite: the capacity units per second the push tick may use,
+  # half the table's, so the app keeps the other half while it runs
+  # (docs/push/decisions.md, decision 2).
   StageSettings:
     dev:
       TableRead: 5
       TableWrite: 5
+      TickRead: '2.5'
+      TickWrite: '2.5'
       ThrottleRate: 10
       ThrottleBurst: 20
       Protected: 'false'
     staging:
       TableRead: 5
       TableWrite: 5
+      TickRead: '2.5'
+      TickWrite: '2.5'
       ThrottleRate: 10
       ThrottleBurst: 20
       Protected: 'false'
     prod:
       TableRead: 15
       TableWrite: 15
+      TickRead: '7.5'
+      TickWrite: '7.5'
       ThrottleRate: 50
       ThrottleBurst: 100
       Protected: 'true'
@@ -113,8 +122,9 @@ Resources:
         - { AttributeName: sk, KeyType: RANGE }
       # No secondary index: sign-ins resolve users with a consistent GetItem on
       # the identity's owner item (pk=IDENTITY#<issuer>#<subject>, sk=OWNER).
-      # TTL (free) removes used sign-in token records (pk=USEDTOKEN#…) once
-      # expiresAt has passed; no other item sets it.
+      # TTL (free) removes items once expiresAt has passed: used sign-in token
+      # records (pk=USEDTOKEN#…) and the push reminder ledger (rows, due
+      # pointers and reschedule marks; docs/push/decisions.md, decision 2).
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
@@ -473,6 +483,61 @@ Resources:
             Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /v1/admin/export, Auth: { Authorizer: NONE } },
           }
 
+  # Push reminders (docs/push/decisions.md, decisions 1–2). EventBridge
+  # Scheduler invokes it every 15 minutes (free: 14M invocations a month;
+  # this is ~2,900). It recomputes marked users' reminders and sends the due
+  # ones, stops starting work after 45 s, and paces itself to TickRead and
+  # TickWrite. No route. No retries: the next tick picks up what is left, and a
+  # retry would only overlap it.
+  PushTickFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Target: es2022
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        External:
+          - '@aws-sdk/*'
+        EntryPoints:
+          - src/handlers/pushTick.ts
+    Properties:
+      FunctionName: !Sub 'imontour-${Stage}-push-tick'
+      Description: Push reminders tick (scheduled, no route)
+      Handler: src/handlers/pushTick.handler
+      Timeout: 60
+      LoggingConfig:
+        LogGroup: !Ref PushTickLogs
+      Environment:
+        Variables:
+          # Not used for auth (no route), but the config loader needs them.
+          AUTH_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+          AUTH_AUDIENCE: !Ref UserPoolClient
+          AUTH_JWKS_URL: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}/.well-known/jwks.json'
+          SECRETS_PATH: !Sub '/imontour/${Stage}/'
+          TICK_READ_UNITS_PER_SECOND: !FindInMap [StageSettings, !Ref Stage, TickRead]
+          TICK_WRITE_UNITS_PER_SECOND: !FindInMap [StageSettings, !Ref Stage, TickWrite]
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        # Only the APNs keys.
+        - SSMParameterReadPolicy: { ParameterName: !Sub 'imontour/${Stage}/apns/*' }
+      Events:
+        Tick:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub 'imontour-${Stage}-push-tick'
+            Description: Push reminders, every 15 minutes
+            ScheduleExpression: cron(0/15 * * * ? *)
+            ScheduleExpressionTimezone: UTC
+            FlexibleTimeWindow: { Mode: 'OFF' }
+            RetryPolicy: { MaximumRetryAttempts: 0 }
+            # The schedule's role must carry the boundary too (bootstrap.yaml).
+            PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/imontour-api-function-boundary'
+
   # One log group per function, 14-day retention (CloudWatch free tier: 5 GB).
   TripsLogs:
     Type: AWS::Logs::LogGroup
@@ -498,6 +563,11 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub '/aws/lambda/imontour-${Stage}-admin'
+      RetentionInDays: 14
+  PushTickLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/imontour-${Stage}-push-tick'
       RetentionInDays: 14
 
 Outputs:

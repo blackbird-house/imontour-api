@@ -72,8 +72,13 @@ export function createApnsSender(
     if (message.expiresAt !== undefined) {
       headers['apns-expiration'] = String(Math.floor(message.expiresAt.getTime() / 1000))
     }
+    const alert =
+      'locKey' in message
+        ? { 'title-loc-key': message.titleLocKey, 'loc-key': message.locKey, 'loc-args': message.locArgs }
+        : { title: message.title, body: message.body }
     const body = JSON.stringify({
-      aps: { alert: { title: message.title, body: message.body }, sound: 'default' },
+      ...message.data,
+      aps: { alert, sound: 'default', ...(message.threadId === undefined ? {} : { 'thread-id': message.threadId }) },
       kind: message.kind,
     })
 
